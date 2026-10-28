@@ -1,0 +1,16 @@
+# Copy to runs/rNN/labels.yaml and fill in BEFORE any model sees the video. Commit it.
+run: r01
+protocol: serial-dilution-v1
+performer: Parth            # or Person B / Person C
+scripted: true              # false for unscripted runs
+video: runs/r01/video.mp4   # not committed (gitignored)
+duration_s: null
+camera: top-down            # or 45-front
+deviations: []              # empty = clean run
+# deviations:
+#   - code: SKIP_MIX        # SKIP_MIX | TIP_REUSE | WRONG_SOURCE | ORDER_SWAP | SKIP_TUBE | NO_GLOVES
+#     step: 8
+#     t_start_s: 72.0       # when the deviation becomes visible (fill from video for unscripted runs)
+#     note: tube 2 never inverted
+labeled_by: Parth
+labeled_at: 2026-10-28

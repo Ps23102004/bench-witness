@@ -1,0 +1,7 @@
+.env
+*.mp4
+*.mov
+runs/*/video*
+__pycache__/
+probe-results/
+cache/
