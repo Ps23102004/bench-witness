@@ -99,7 +99,8 @@ def render_overlay(video_path, sam_dir, events_path, out_path, *, max_seconds=No
     events = [e for e in load_events(events_path) if e["t_start_s"] <= dur]
     t = ["-t", str(max_seconds)] if max_seconds is not None else []
     dec = subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-i", str(video_path), *t, "-fps_mode", "passthrough", "-vf", f"scale={sw}:{sh}",
+        # resample by timestamp (as sam_input does) so frame n is t = n / fps; frame counting drifts on variable-rate video
+        ["ffmpeg", "-v", "error", "-i", str(video_path), *t, "-vf", f"fps={fps},scale={sw}:{sh}",
          "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
         stdout=subprocess.PIPE)
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)

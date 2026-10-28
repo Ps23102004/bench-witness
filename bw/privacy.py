@@ -56,9 +56,11 @@ def mask_video(client, video_path, out_path, *, concepts=CONCEPTS, spend=None) -
     if Path(video_path).name.endswith(".masked.mp4"):
         raise ValueError(f"{video_path}: already masked; pass the original video")
     spend = spend or SpendLog()
+    fps, (w, h), _ = se.probe(video_path)
+    if not fps or fps <= 0 or fps != fps:  # fail closed before any SAM call: no frame rate, no reliable mapping
+        raise ValueError(f"{video_path}: unknown frame rate ({fps}); refusing to mask")
     sam_video = se.sam_input(video_path)
     sfps, (sw, sh), nframes = se.probe(sam_video)  # displayed size, rotation applied
-    fps, (w, h), _ = se.probe(video_path)
     boxes, wire, file_id = {}, None, None
     try:
         for concept in concepts:
@@ -84,7 +86,9 @@ def mask_video(client, video_path, out_path, *, concepts=CONCEPTS, spend=None) -
         boxes["other car"] = others
     boxes = {c: _hold(fr) for c, fr in boxes.items()}
     w, h = w - w % 2, h - h % 2  # libx264 yuv420p needs even sizes
-    dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(video_path), "-fps_mode", "passthrough", "-vf", f"scale={w}:{h}",
+    # Decode at a constant rate resampled by timestamp (like sam_input's -r 10), so frame n is t = n / fps on both
+    # sides; passthrough counts frames, and on variable-rate phone video the mask would drift off the plate.
+    dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(video_path), "-vf", f"fps={fps},scale={w}:{h}",
                             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",

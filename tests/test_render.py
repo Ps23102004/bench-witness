@@ -3,7 +3,7 @@ import subprocess
 
 from PIL import Image
 
-from bw.render import color, draw_frame, parse_boxes, render_overlay
+from bw.render import color, draw_frame, parse_boxes, probe, render_overlay
 
 WIRE_A = (
     "<0f>3<|box;x1=4;y1=4;x2=20;y2=20;w=64;h=48;c=0.96|><|mask;x=0;y=0;data=1,1,~00|>,"
@@ -60,20 +60,21 @@ def test_draw_frame_inclusive_corner():
     assert img.getpixel((23, 30)) == (0, 0, 0)  # outside
 
 
-def test_render_vfr_uses_source_frame_count(tmp_path):
+def test_render_vfr_maps_frames_by_time(tmp_path):
+    """Frames are resampled by timestamp (frame n = t n/fps), not counted: a VFR clip keeps its duration."""
     video = tmp_path / "v.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=10:duration=3",
                     "-vf", "select=not(mod(n\\,3))", "-fps_mode", "vfr", "-pix_fmt", "yuv420p",
                     str(video)], check=True)
-    src = ffprobe(video, "nb_read_frames")
-    assert src == 10
+    assert ffprobe(video, "nb_read_frames") == 10
     sam = tmp_path / "sam"
     sam.mkdir()
     events = tmp_path / "events.json"
     events.write_text("[]")
     out = tmp_path / "o.mp4"
     render_overlay(video, sam, events, out)
-    assert ffprobe(out, "nb_read_frames") == src
+    _, _, fps, dur = probe(video)
+    assert abs(ffprobe(out, "nb_read_frames") - dur * fps) <= 1
 
 
 def test_draw_frame_maps_source_frame_to_sam_frame():

@@ -98,3 +98,44 @@ def test_spend_recorded_by_default(tmp_path, monkeypatch):
               responses=NS(create=lambda **kw: [NS(type="response.completed", response=NS(usage=NS(video_frames_processed=10)))]))
     mask_video(fake, v, tmp_path / "video.masked.mp4", concepts=("person",))
     assert "check" in calls and "record" in calls
+
+
+def test_vfr_source_mask_follows_timestamps_not_frame_count(tmp_path, monkeypatch):
+    """Phone video is often variable frame rate. Here second 1-2 is dropped, so frame counting maps the frames
+    from t=2.0-2.45 s (where a white 'person' sits in the corner) onto SAM frames 15-19, which have no box: the
+    person would leak. Mapping by timestamp must black out every frame that shows the person (fail closed)."""
+    monkeypatch.chdir(tmp_path)
+    v = tmp_path / "video.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=orange:s=128x96:r=30:d=3",
+                    "-vf", "drawbox=x=0:y=0:w=64:h=48:color=white:t=fill:enable='between(t,2,3)',select='not(between(n,30,59))'",
+                    "-fps_mode", "vfr", "-pix_fmt", "yuv420p", str(v)], check=True)
+    wire = "".join(f"<{k}f>0<|box;x1=0;y1=0;x2=63;y2=47;w=128;h=96;c=0.9|><|mask;x=0;y=0;data=1,1,!!|>\n" for k in range(20, 30))
+
+    class Fake:
+        def __init__(self):
+            self.files = NS(create=lambda file, purpose: NS(id="f1"), delete=lambda _id: None)
+            self.responses = NS(create=self._s)
+
+        def _s(self, **kw):
+            text = wire if kw["input"][0]["content"][0]["text"] == "person" else ""
+            return [NS(type="response.output_text.delta", delta=text),
+                    NS(type="response.completed", response=NS(usage=NS(video_frames_processed=30)))]
+
+    from bw.spend import SpendLog
+    out = mask_video(Fake(), v, tmp_path / "video.masked.mp4", spend=SpendLog(tmp_path / "s.jsonl"))
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True, check=True).stdout
+    n = len(raw) // (128 * 96 * 3)
+    greens = [raw[i * 128 * 96 * 3 + (10 * 128 + 10) * 3 + 1] for i in range(n)]
+    assert n > 0 and max(greens) < 200  # white (G=255) never shows; orange is G=165, mask is 0
+    assert min(greens) < 30  # the mask did fire
+
+
+def test_refuses_unknown_frame_rate(tmp_path, monkeypatch):
+    import bw.privacy as pv
+    v = tmp_path / "video.mp4"
+    v.write_bytes(b"x")
+    monkeypatch.setattr(pv.se, "sam_input", lambda p: p)
+    monkeypatch.setattr(pv.se, "probe", lambda p: (0.0, (128, 96), 0))
+    with pytest.raises(ValueError, match="frame rate"):
+        mask_video(None, v, tmp_path / "video.masked.mp4")
