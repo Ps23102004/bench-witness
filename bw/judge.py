@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from bw.cache import cache_key, cached, file_sha256
+from bw.cost import CACHE_HINTS
 from bw.pricing import PRICES, cost_from_usage
 from bw.spend import SpendLog
 
@@ -107,6 +108,7 @@ def judge(client, video_path, protocol_md, *, arm="video_only", events=None, mod
                 input=[{"type": "message", "role": "user", "content": [
                     {"type": "input_text", "text": prompt},
                     {"type": "input_file", "file_id": up.id}]}],
+                **CACHE_HINTS,
             )
         finally:
             if not keep_file:

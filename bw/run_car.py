@@ -115,6 +115,8 @@ def run_car(run_dir, *, client, http, arms=ARMS, runs=3, spend_path=SPEND_PATH, 
     if bad:
         render.render_ledger_clip(masked, run / "panels.json", run / f"ledger.{hero_arm}.json", run / "hero.mp4",
                                   panel=bad[0]["panel"], t_s=bad[0]["t_s"])
+    from bw.cost import cost_line, write_cost
+    print(f"cost: {cost_line(write_cost(run, spend_path))}  (saved to {run / 'cost.json'})")
     print(f"spend so far: ${spend.total():.2f} of ${cap:.0f}")
 
 

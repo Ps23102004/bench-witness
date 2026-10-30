@@ -15,6 +15,7 @@ from PIL import Image
 from bw import sam_events as se
 from bw.cache import cache_key, cached, file_sha256
 from bw.car_panels import PANELS
+from bw.cost import CACHE_HINTS
 from bw.pricing import PRICES, cost_from_usage
 from bw.spend import SpendLog
 from bw.voice_claims import frame_window
@@ -113,7 +114,7 @@ def _ask(client, spend, model, effort, arm, video_path, vhash, key_parts, make_c
             resp = client.responses.create(
                 model=model, reasoning={"effort": effort}, max_output_tokens=MAX_OUTPUT_TOKENS,
                 text={"format": {"type": "json_schema", "name": "CarFindings", "schema": CAR_SCHEMA}},
-                input=[{"type": "message", "role": "user", "content": content}])
+                input=[{"type": "message", "role": "user", "content": content}], **CACHE_HINTS)
         spend.record(model, resp.usage, cost_from_usage(model, resp.usage), f"judge {arm} {video_path}")
         json.loads(resp.output_text)  # truncated JSON must not enter the cache
         return resp.output_text

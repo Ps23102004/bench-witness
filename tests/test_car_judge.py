@@ -71,6 +71,8 @@ def test_sam_crops_sends_at_most_12_images_per_panel(tmp_path, monkeypatch):
     out = judge_car(fake, make_video(tmp_path), arm="sam_crops", panels=PANELS_FIXTURE, spend=SpendLog(tmp_path / "s.jsonl"), run_dir=tmp_path)
     assert max(fake.images_per_request) == 12 and len(fake.images_per_request) == 2
     assert (tmp_path / "findings.sam_crops.json").exists() and len(out["findings"]) == 2
+    # every request carries the verified prompt-cache hints (bw/cost.py), so repeats are served from cache
+    assert fake.requests and all(r["prompt_cache_key"] == "bw-walkaround-judge" and r["prompt_cache_retention"] == "24h" for r in fake.requests)
 
 
 def test_voice_frames_only_inside_window(tmp_path, monkeypatch):
