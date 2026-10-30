@@ -1,0 +1,64 @@
+# Used-car walkaround. This is the scenario the pre-registered test (docs/walkaround-witness-protocol-v1.md) measures.
+# Values equal the constants bw used before packs existed; tests/test_packs.py pins that.
+name: car
+title: Used-car walkaround
+measured: true
+subject_noun: car
+speaker_noun: seller
+
+areas:
+  - front bumper
+  - hood
+  - windshield
+  - roof
+  - trunk lid
+  - rear bumper
+  - front-left door
+  - front-right door
+  - rear-left door
+  - rear-right door
+  - front-left fender
+  - front-right fender
+  - rear-left quarter
+  - rear-right quarter
+  - front-left wheel
+  - front-right wheel
+  - rear-left wheel
+  - rear-right wheel
+
+# SAM concept (a generic noun, no spatial phrases) -> the areas it can produce, in horizontal order.
+# naming: pass_aware = named by walkaround pass (driver side / passenger side, see passes.yaml);
+#         ordinal    = first, second... object by time of first appearance;
+#         single     = one object per frame, the largest box wins.
+sam_concepts:
+  bumper: {areas: [front bumper, rear bumper], naming: pass_aware}
+  hood: {areas: [hood], naming: single}
+  windshield: {areas: [windshield], naming: single}
+  roof: {areas: [roof], naming: single}
+  trunk lid: {areas: [trunk lid], naming: single}
+  door: {areas: [front-left door, front-right door, rear-left door, rear-right door], naming: pass_aware}
+  fender: {areas: [front-left fender, front-right fender], naming: pass_aware}
+  quarter panel: {areas: [rear-left quarter, rear-right quarter], naming: pass_aware}
+  wheel: {areas: [front-left wheel, front-right wheel, rear-left wheel, rear-right wheel], naming: pass_aware}
+
+reinit_concepts: [door, wheel]  # one box-prompt re-init allowance each (cost estimate)
+
+privacy_concepts: [license plate, vin plate, person, car]
+subject_concept: car  # the largest `car` box per frame is the subject and stays visible; other cars are masked
+
+conditions: [clean, dent, rust, repaint, scratch, tire_wear, unverifiable]
+
+# Claim polarity: a claim is "damage" when a damage word (prefix match) appears with no ok word before it
+# and is not followed by "free" ("rust free").
+damage_words: [dent, rust, repaint, scratch, scuff, crack, ding, damag, repair, accident, chip, bent, fix]
+ok_words: ["no", not, never, without, zero, isnt, wasnt, hasnt, havent, doesnt, dont, didnt, nothing, none, free]
+
+# voice_keywords omitted: defaults to areas
+
+judge_instructions: |-
+  You are inspecting a used car from a phone walkaround. Panel vocabulary: {areas}.
+  Condition vocabulary: {conditions}.
+  For each panel you are asked about, report its condition, your confidence 0-1, the video time t_s in seconds (null if unknown) and one sentence of evidence.
+  Report `unverifiable` when the panel is not clearly visible; never guess. Report `clean` only when you can see the panel is undamaged.
+
+disclaimer: Flags for your mechanic. Not verdicts.

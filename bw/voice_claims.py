@@ -1,4 +1,4 @@
-"""Seller claims from the walkaround audio: Muse Voice Transcribe -> turns -> claims -> frame windows.
+"""Seller claims from the walkaround audio (the speaker and areas come from the scenario pack): Muse Voice Transcribe -> turns -> claims -> frame windows.
 
 API facts (dev.meta.ai/docs/api-reference/voice/transcribe + /voice/schemas, read 2026-10-28):
   POST https://api.meta.ai/v1/asr/transcribe, multipart/form-data, Bearer auth, Accept: application/json.
@@ -20,22 +20,16 @@ from typing import NamedTuple
 
 from bw import config
 from bw.cache import cache_key, cached, file_sha256
+from bw.packs import CAR, add_pack_arg, pack_for_run
 from bw.pricing import VOICE_USD_PER_HOUR
 from bw.spend import SPEND_PATH, SpendLog
 
-try:
-    from bw.car_panels import PANELS  # Task 2 owns the vocabulary
-except ImportError:  # ponytail: copy of the Global Constraints list until Task 2 lands
-    PANELS = ["front bumper", "hood", "windshield", "roof", "trunk lid", "rear bumper",
-              "front-left door", "front-right door", "rear-left door", "rear-right door",
-              "front-left fender", "front-right fender", "rear-left quarter", "rear-right quarter",
-              "front-left wheel", "front-right wheel", "rear-left wheel", "rear-right wheel"]
+PANELS = CAR.areas  # aliases of the car pack (packs/car.yaml)
 
 URL = "https://api.meta.ai/v1/asr/transcribe"
 MODEL = "muse-voice-transcribe-1.0"
-DAMAGE = ("dent", "rust", "repaint", "scratch", "scuff", "crack", "ding", "damag", "repair", "accident", "chip", "bent", "fix")
-NEGATORS = {"no", "not", "never", "without", "zero", "isnt", "wasnt", "hasnt", "havent", "doesnt", "dont", "didnt",
-            "nothing", "none", "free"}
+DAMAGE = tuple(CAR.damage_words)
+NEGATORS = set(CAR.ok_words)
 MAX_SECS, MAX_BYTES = 600, 32 * 1024 * 1024  # documented Voice API limits
 
 
@@ -76,9 +70,9 @@ def _turns(resp: dict) -> list[Turn]:
             for i, t in enumerate(resp.get("turns") or [])]
 
 
-def transcribe(client_http, wav_path, *, keywords=None, spend) -> list[Turn]:
+def transcribe(client_http, wav_path, *, keywords=None, spend, pack=CAR) -> list[Turn]:
     """ENDPOINTING transcribe; client_http.post(url, headers=, files=) is httpx-shaped. Cached by wav hash + keywords."""
-    keywords = list(PANELS if keywords is None else keywords)
+    keywords = list(pack.voice_keywords if keywords is None else keywords)
     req = {"model": MODEL, "audioEncoding": "WAV", "mode": "ENDPOINTING", "languageBias": ["English"], "keywords": keywords}
     with wave.open(str(wav_path)) as w:
         secs = w.getnframes() / w.getframerate()
@@ -103,22 +97,23 @@ def _norm(s):
     return re.sub(r"[^a-z0-9 ]", "", s.lower().replace("-", " ")).split()
 
 
-def _polarity(words):
+def _polarity(words, pack=CAR):
+    damage, negators = tuple(pack.damage_words), set(pack.ok_words)
     for i, w in enumerate(words):
-        if w.startswith(DAMAGE) and not NEGATORS & set(words[:i]) and words[i + 1:i + 2] != ["free"]:
+        if w.startswith(damage) and not negators & set(words[:i]) and words[i + 1:i + 2] != ["free"]:
             return "damage"
     return "ok"
 
 
-def claims_from_turns(turns) -> list[Claim]:
+def claims_from_turns(turns, pack=CAR) -> list[Claim]:
     out = []
     for i, t in enumerate(turns):
         words = _norm(t.text)
-        hits = [p for p in PANELS if _has(words, _norm(p))]
+        hits = [p for p in pack.areas if _has(words, _norm(p))]
         one = len(hits) == 1
         # polarity only from the clause naming the panel, so "hood is clean but the tires are scratched" stays ok
         clause = next((c for c in map(_norm, re.split(r"[,;]|\band\b|\bbut\b", t.text.lower())) if one and _has(c, _norm(hits[0]))), words)
-        out.append(Claim(i, t.text, hits[0] if one else None, _polarity(clause), t.t_start_s, t.t_end_s, "mapped" if one else "unmapped"))
+        out.append(Claim(i, t.text, hits[0] if one else None, _polarity(clause, pack), t.t_start_s, t.t_end_s, "mapped" if one else "unmapped"))
     return out
 
 
@@ -137,12 +132,14 @@ def write_claims(path, claims):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("video")
+    add_pack_arg(ap)
     a = ap.parse_args()
     import httpx
+    pack = pack_for_run(Path(a.video).parent, a.pack)
     wav = extract_audio(a.video)
     with httpx.Client(timeout=120) as h:
-        turns = transcribe(h, wav, spend=SpendLog(SPEND_PATH))
-    claims = claims_from_turns(turns)
+        turns = transcribe(h, wav, spend=SpendLog(SPEND_PATH), pack=pack)
+    claims = claims_from_turns(turns, pack)
     write_claims(Path(a.video).with_name("claims.json"), claims)
     print(f"{len(claims)} claims, {sum(c.status == 'mapped' for c in claims)} mapped")
 

@@ -1,4 +1,4 @@
-"""Panel judge: Muse Wonder rates each car panel from video, SAM crops, voice-selected frames or uniform frames."""
+"""Panel judge: Muse Wonder rates each area of a scenario pack (car panels by default) from video, SAM crops, voice-selected frames or uniform frames."""
 import argparse
 import base64
 import io
@@ -14,45 +14,49 @@ from PIL import Image
 
 from bw import sam_events as se
 from bw.cache import cache_key, cached, file_sha256
-from bw.car_panels import PANELS
 from bw.cost import CACHE_HINTS
+from bw.packs import CAR, add_pack_arg, pack_for_run
 from bw.pricing import PRICES, cost_from_usage
 from bw.spend import SpendLog
 from bw.voice_claims import frame_window
 
 log = logging.getLogger(__name__)
 ARMS = ["whole_video", "sam_crops", "voice_frames", "uniform_frames"]
-CONDITIONS = ["clean", "dent", "rust", "repaint", "scratch", "tire_wear", "unverifiable"]
+CONDITIONS = CAR.conditions  # alias of the car pack (packs/car.yaml)
 DEFAULT_ESTIMATE_USD = 1.0
 MAX_OUTPUT_TOKENS = 4000
 EXPAND = 1.15
 JPEG_QUALITY = 85
 
-CAR_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["findings"],
-    "properties": {"findings": {"type": "array", "items": {
-        "type": "object", "additionalProperties": False,
-        "required": ["panel", "condition", "confidence", "t_s", "evidence"],
-        "properties": {
-            "panel": {"type": "string", "enum": PANELS},
-            "condition": {"type": "string", "enum": CONDITIONS},
-            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-            "t_s": {"type": ["number", "null"]},
-            "evidence": {"type": "string"},
-        }}}},
-}
-
-INSTRUCTIONS = f"""You are inspecting a used car from a phone walkaround. Panel vocabulary: {", ".join(PANELS)}.
-Condition vocabulary: {", ".join(CONDITIONS)}.
-For each panel you are asked about, report its condition, your confidence 0-1, the video time t_s in seconds (null if unknown) and one sentence of evidence.
-Report `unverifiable` when the panel is not clearly visible; never guess. Report `clean` only when you can see the panel is undamaged."""
+def make_schema(pack) -> dict:
+    return {
+        "type": "object", "additionalProperties": False, "required": ["findings"],
+        "properties": {"findings": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["panel", "condition", "confidence", "t_s", "evidence"],
+            "properties": {
+                "panel": {"type": "string", "enum": pack.areas},
+                "condition": {"type": "string", "enum": pack.conditions},
+                "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                "t_s": {"type": ["number", "null"]},
+                "evidence": {"type": "string"},
+            }}}},
+    }
 
 
-def parse_findings(text) -> list[dict]:
+CAR_SCHEMA = make_schema(CAR)
+INSTRUCTIONS = CAR.instructions
+
+
+def _schema_name(pack):
+    return "".join(w.capitalize() for w in pack.name.split("_")) + "Findings"  # car -> CarFindings
+
+
+def parse_findings(text, pack=CAR) -> list[dict]:
     """Findings from Wonder's JSON; panels outside the vocabulary are dropped and logged, not scored."""
     out = []
     for f in json.loads(text)["findings"]:
-        if f["panel"] in PANELS:
+        if f["panel"] in pack.areas:
             out.append(f)
         else:
             log.warning("dropped finding for unknown panel %r", f["panel"])
@@ -103,9 +107,10 @@ def _load(panels, claims, run_dir):
     return rows, panels.get("fps") or se.SAM_FPS, panels.get("frame_size"), claims or []
 
 
-def _ask(client, spend, model, effort, arm, video_path, vhash, key_parts, make_content):
+def _ask(client, spend, model, effort, arm, video_path, vhash, key_parts, make_content, pack=CAR):
     """One cached structured Wonder request; make_content() is a context manager yielding the input, entered only on a cache miss."""
-    key = cache_key(kind="car_judge", model=model, arm=arm, effort=effort, schema=CAR_SCHEMA,
+    schema = make_schema(pack)
+    key = cache_key(kind="car_judge", model=model, arm=arm, effort=effort, schema=schema,
                     max_output_tokens=MAX_OUTPUT_TOKENS, file=vhash, **key_parts)
 
     def produce():
@@ -113,22 +118,22 @@ def _ask(client, spend, model, effort, arm, video_path, vhash, key_parts, make_c
         with make_content() as content:
             resp = client.responses.create(
                 model=model, reasoning={"effort": effort}, max_output_tokens=MAX_OUTPUT_TOKENS,
-                text={"format": {"type": "json_schema", "name": "CarFindings", "schema": CAR_SCHEMA}},
+                text={"format": {"type": "json_schema", "name": _schema_name(pack), "schema": schema}},
                 input=[{"type": "message", "role": "user", "content": content}], **CACHE_HINTS)
         spend.record(model, resp.usage, cost_from_usage(model, resp.usage), f"judge {arm} {video_path}")
         json.loads(resp.output_text)  # truncated JSON must not enter the cache
         return resp.output_text
 
-    return parse_findings(cached(key, produce))
+    return parse_findings(cached(key, produce), pack)
 
 
 @contextmanager
-def _uploaded(client, video_path):
+def _uploaded(client, video_path, instructions=INSTRUCTIONS):
     """Whole-video content: upload, yield, always delete."""
     with open(video_path, "rb") as f:
         up = client.files.create(file=f, purpose="user_data")
     try:
-        yield [{"type": "input_text", "text": f"{INSTRUCTIONS}\n\nReport every panel in the vocabulary."},
+        yield [{"type": "input_text", "text": f"{instructions}\n\nReport every panel in the vocabulary."},
                {"type": "input_file", "file_id": up.id}]
     finally:
         try:
@@ -137,10 +142,10 @@ def _uploaded(client, video_path):
             print(f"warning: could not delete {up.id}: {e}", file=sys.stderr)
 
 
-def _frame_request(client, spend, model, effort, arm, video_path, vhash, panel, frames, fps, frame_size, crop_rows, run):
+def _frame_request(client, spend, model, effort, arm, video_path, vhash, panel, frames, fps, frame_size, crop_rows, run, pack=CAR):
     """One request per panel: a label plus an image per sampled frame, grabbed from the masked video itself."""
     def content():
-        c = [{"type": "input_text", "text": f"{INSTRUCTIONS}\n\nReport ONLY the panel: {panel}. The images are frames from the walkaround, "
+        c = [{"type": "input_text", "text": f"{pack.instructions}\n\nReport ONLY the panel: {panel}. The images are frames from the walkaround, "
                                             f"each labelled with its frame number and time."}]
         for f in frames:
             img = grab_frame(video_path, f / fps)
@@ -150,9 +155,9 @@ def _frame_request(client, spend, model, effort, arm, video_path, vhash, panel, 
         return nullcontext(c)
 
     # boxes, frame_size, EXPAND and JPEG_QUALITY decide the pixels sent; the masked-video hash covers the source frames
-    parts = dict(panel=panel, frames=list(frames), run=run, prompt=INSTRUCTIONS, frame_size=frame_size, expand=EXPAND, quality=JPEG_QUALITY,
+    parts = dict(panel=panel, frames=list(frames), run=run, prompt=pack.instructions, frame_size=frame_size, expand=EXPAND, quality=JPEG_QUALITY,
                  boxes=[crop_rows[f][2:6] for f in frames] if crop_rows else None)
-    found = _ask(client, spend, model, effort, arm, video_path, vhash, parts, content)
+    found = _ask(client, spend, model, effort, arm, video_path, vhash, parts, content, pack)
     stray = [f for f in found if f["panel"] != panel]
     if stray:
         log.warning("dropped %d finding(s) outside requested panel %r", len(stray), panel)
@@ -160,7 +165,7 @@ def _frame_request(client, spend, model, effort, arm, video_path, vhash, panel, 
 
 
 def judge_car(client, video_path, *, arm, panels=None, claims=None, frames_per_panel=12, model="muse-wonder-1.0",
-              effort="medium", spend=None, run_dir=None, run=1, allow_unmasked=False) -> dict:
+              effort="medium", spend=None, run_dir=None, run=1, allow_unmasked=False, pack=CAR) -> dict:
     """Findings {"findings": [...]} for one arm; saved to <run>/findings.<arm>.json. Refuses unmasked video."""
     if arm not in ARMS:
         raise ValueError(f"unknown arm {arm!r}; known: {ARMS}")
@@ -173,12 +178,12 @@ def judge_car(client, video_path, *, arm, panels=None, claims=None, frames_per_p
     out_dir = Path(run_dir) if run_dir is not None else video_path.parent
     findings, vhash = [], file_sha256(video_path)
     if arm == "whole_video":
-        findings = _ask(client, spend, model, effort, arm, video_path, vhash, dict(run=run, prompt=INSTRUCTIONS),
-                        lambda: _uploaded(client, video_path))
+        findings = _ask(client, spend, model, effort, arm, video_path, vhash, dict(run=run, prompt=pack.instructions),
+                        lambda: _uploaded(client, video_path, pack.instructions), pack)
     else:
         rows, fps, size, claims = _load(panels, claims, out_dir)
         total = None
-        for panel in PANELS:
+        for panel in pack.areas:
             boxed = {r[0]: r for r in rows.get(panel, [])}
             if arm == "sam_crops":
                 frames = _spread(sorted(boxed), frames_per_panel)
@@ -193,7 +198,7 @@ def judge_car(client, video_path, *, arm, panels=None, claims=None, frames_per_p
                 log.warning("voice_frames: only %d/%d frames for %r", len(frames), frames_per_panel, panel)
             if frames:
                 findings += _frame_request(client, spend, model, effort, arm, video_path, vhash, panel, frames, fps,
-                                           size, boxed if arm == "sam_crops" else None, run)
+                                           size, boxed if arm == "sam_crops" else None, run, pack)
     result = {"findings": findings}
     for name in (f"findings.{arm}.json", f"findings.{arm}.run{run}.json"):  # gate.kill_matrix votes over the run<N> files
         (out_dir / name).write_text(json.dumps(result, indent=2))
@@ -211,14 +216,16 @@ def _as_dict(c):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Judge one car run directory.")
+    ap = argparse.ArgumentParser(description="Judge one run directory (car by default).")
     ap.add_argument("run_dir")
+    add_pack_arg(ap)
     ap.add_argument("--arm", choices=ARMS, default="sam_crops")
     ap.add_argument("--run", type=int, default=1)
     a = ap.parse_args(argv)
     from bw.config import client
     r = Path(a.run_dir)
-    print(json.dumps(judge_car(client(), r / "video.masked.mp4", arm=a.arm, run_dir=r, run=a.run, spend=SpendLog()), indent=2))
+    print(json.dumps(judge_car(client(), r / "video.masked.mp4", arm=a.arm, run_dir=r, run=a.run, spend=SpendLog(),
+                                  pack=pack_for_run(r, a.pack)), indent=2))
 
 
 if __name__ == "__main__":

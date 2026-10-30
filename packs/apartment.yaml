@@ -1,0 +1,68 @@
+# Apartment move-in / move-out walkthrough: landlord or tenant claims ("freshly painted", "no water damage")
+# checked against the video. UNMEASURED DEMO: not part of the pre-registered test, never scored by bw.gate.
+name: apartment
+title: Apartment walkthrough
+measured: false
+subject_noun: apartment
+speaker_noun: landlord
+
+areas:
+  - living-room walls
+  - ceiling
+  - floor
+  - windows
+  - entry door
+  - kitchen counter
+  - sink
+  - stove
+  - bathroom tile
+  - toilet
+  - outlets
+
+# Every concept is single here: the largest box per frame wins. Use ordinal for rooms that repeat
+# (e.g. {sink: {areas: [kitchen sink, bathroom sink], naming: ordinal}}) if the walkthrough order is fixed.
+sam_concepts:
+  wall: {areas: [living-room walls], naming: single}
+  ceiling: {areas: [ceiling], naming: single}
+  floor: {areas: [floor], naming: single}
+  window: {areas: [windows], naming: single}
+  door: {areas: [entry door], naming: single}
+  countertop: {areas: [kitchen counter], naming: single}
+  sink: {areas: [sink], naming: single}
+  stove: {areas: [stove], naming: single}
+  tile: {areas: [bathroom tile], naming: single}
+  toilet: {areas: [toilet], naming: single}
+  electrical outlet: {areas: [outlets], naming: single}
+
+privacy_concepts: [person, photo frame, document, screen]
+
+conditions: [clean, stain, crack, hole, water_damage, scratch, missing, unverifiable]
+
+damage_words: [stain, crack, hole, damag, leak, mold, mould, scratch, scuff, chip, broken, missing, peeling, rust, repair]
+ok_words: ["no", not, never, without, zero, isnt, wasnt, hasnt, havent, doesnt, dont, didnt, nothing, none, free]
+
+voice_keywords:
+  - living room walls
+  - ceiling
+  - floor
+  - windows
+  - entry door
+  - kitchen counter
+  - sink
+  - stove
+  - bathroom tile
+  - toilet
+  - outlets
+  - painted
+  - stain
+  - water damage
+  - crack
+  - hole
+
+judge_instructions: |-
+  You are inspecting an apartment from a phone walkthrough made at move-in or move-out. Area vocabulary: {areas}.
+  Condition vocabulary: {conditions}.
+  Each area is reported in the `panel` field of a finding. For each area you are asked about, report its condition, your confidence 0-1, the video time t_s in seconds (null if unknown) and one sentence of evidence.
+  Report `unverifiable` when the area is not clearly visible or is hidden by furniture, lighting or camera angle; never guess. Report `clean` only when you can see the area is undamaged. Fresh paint, new fixtures and tidy surfaces are `clean`; report the specific damage condition only for damage you can see.
+
+disclaimer: Flags for your landlord or inspector. Not verdicts.

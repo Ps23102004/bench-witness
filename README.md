@@ -2,6 +2,8 @@
 
 Turns a phone walkaround of a used car plus the buyer's spoken seller claims into a claim ledger: what the seller said, what the panel shows, and a masked clip as evidence. Built on Meta's Model API: SAM 3.1 (panel tracking), Muse Voice Transcribe (claims to frame windows), Muse Wonder (structured judge). Python 3.11, run everything with `uv run`.
 
+It works for any scenario where someone's spoken claims are checked against video: the used car is the measured one, and other scenarios are *scenario packs* (see below), labelled unmeasured demos. Footage can come from a phone, Ray-Ban Meta glasses or the Meta AI app (`bw.ingest`, `docs/capture-meta-glasses.md`).
+
 Every API response is cached and every call is logged to the spend log. Nothing calls the API before the protocol is sealed.
 
 ## Pipeline and CLIs
@@ -10,6 +12,7 @@ Each run lives in a directory like `runs/c01/` holding `video.mp4`.
 
 | Command | Reads | Writes |
 |---|---|---|
+| `uv run python -m bw.ingest clip.mov runs/c01 [--pack car] [--force]` | a `.mp4`/`.mov` from a phone, glasses or the Meta AI app (at least 10 s, with a video stream) | `video.mp4` (h264 + AAC, rotation applied, faststart, metadata stripped), `source.json` (original name, sha256, duration, fps, size, device hint), `pack.json` |
 | `uv run python -m bw.seal docs/walkaround-witness-protocol-v1.md` | the protocol (refuses if any `<<FILL>>` remains) | `docs/protocol.sha256` |
 | `uv run python -m bw.privacy runs/c01/video.mp4` | video | `video.masked.mp4` (plates, bystanders, other cars blacked out) |
 | `uv run python -m bw.car_panels runs/c01/video.mp4` | video, optional `passes.yaml` | `panels.json` (with `n_frames`), `sam/<concept>.txt` for the 9 generic concepts and `sam/reinit-<panel>-<pass>.txt` (raw SAM, cached) |
@@ -18,6 +21,8 @@ Each run lives in a directory like `runs/c01/` holding `video.mp4`.
 | `uv run python -m bw.ledger runs/c01 --arm sam_crops` | claims, findings, panels | `ledger.<arm>.json`, `ledger.<arm>.md` |
 | `uv run python -m bw.run_car runs/c01 [--arms ...] [--runs 3] [--dry-run]` | all of the above, in order | everything above, `findings.<arm>.run<N>.json`, `hero.mp4`; with `truth.yaml` a one-car `<run>/gate.json` (and `results/gate.json` only while no passing gate exists) |
 | `uv run python -m bw.gate runs/c01 runs/c02 [--arm A] [--kill ARM ...]` | `truth.yaml`, panels, claims, ledgers, findings | prints `GATE: PASS` or `GATE: FAIL [...]`; `--kill` writes `results/kill-test.md` and `.json` |
+
+Every stage CLI (`privacy`, `car_panels`, `voice_claims`, `car_judge`, `ledger`, `run_car`) takes `--pack NAME`; without it the pack is `pack:` in `runs/<x>/passes.yaml`, else the `pack.json` an earlier run left, else `car`. Asking for a pack that disagrees with those is an error.
 
 Ledger statuses: `SUPPORTED`, `CONTRADICTED`, `UNVERIFIABLE`. `UNVERIFIABLE` is never a false flag (unmapped claim, panel not tracked, low confidence, or Wonder said it could not see it).
 
@@ -37,6 +42,33 @@ Gate criterion 1 counts an ID swap on a multi-object concept (door, wheel, bumpe
 Ablation arms: `whole_video` (masked 30 fps clip), `sam_crops` (up to 12 SAM crops per panel), `voice_frames` (12 frames per panel inside each claim's window, plus or minus 2 s), `uniform_frames` (same 12-frame budget over the whole clip). The panel vocabulary is identical in every prompt: 18 panels.
 
 Older Bench Witness CLIs (`bw.sam_events`, `bw.judge`, `bw.ablation`, `bw.render`) are unchanged.
+
+## Scenario packs
+
+A pack is one YAML file, `packs/<name>.yaml`, loaded by `bw.packs.load_pack(name_or_path)` (validated; errors name the file and the field). It holds everything that is specific to a scenario; the pipeline code is the same for all of them.
+
+| Key | Meaning |
+|---|---|
+| `name`, `title` | `name` must equal the file name without `.yaml` |
+| `measured` | `true` only for a scenario the pre-registered test covers (just `car`) |
+| `subject_noun` | `car`, `apartment`: used in report headings. Optional `speaker_noun` (default `seller`) |
+| `areas` | the vocabulary; every finding and claim names one (JSON field `panel`) |
+| `sam_concepts` | SAM noun -> `{areas: [...], naming: ...}`. `single`: one object, largest box per frame. `ordinal`: first, second... object by time of first appearance. `pass_aware`: the car's rule (doors and wheels named by walkaround pass, `-left`/`-right` area names). Every area must come from exactly one concept |
+| `privacy_concepts` | SAM nouns blacked out before upload. Optional `subject_concept` (car): its largest box per frame stays visible, the rest is masked |
+| `conditions` | the judge's enum; must include `clean` and `unverifiable` |
+| `damage_words`, `ok_words` | claim polarity: a claim is "damage" if a damage word (prefix match, single words) appears with no ok word before it. Quote `"no"` in YAML |
+| `voice_keywords` | Voice keyword bias; defaults to `areas` |
+| `judge_instructions` | prompt text; `{areas}` and `{conditions}` are filled in |
+| `disclaimer` | printed under every ledger ("Flags for your mechanic. Not verdicts.") |
+| `reinit_concepts` | optional; non-empty turns on box-prompt re-init across passes (car: door, wheel) and is the cost allowance |
+
+`packs/car.yaml` equals the constants the code used before packs existed (`PANELS`, `CAR_CONCEPTS`, `CONCEPTS`, `CAR_SCHEMA`, the polarity words, the prompt), and `tests/test_packs.py` pins that; the old names (`car_panels.PANELS`, `privacy.CONCEPTS`, `car_judge.CAR_SCHEMA`, ...) are aliases of it. `packs/apartment.yaml` is the move-in / move-out walkthrough ("freshly painted", "no water damage"): 11 areas, conditions `clean, stain, crack, hole, water_damage, scratch, missing, unverifiable`, disclaimer "Flags for your landlord or inspector. Not verdicts."
+
+**Unmeasured packs are demos, not part of the pre-registered test.** The protocol (`docs/walkaround-witness-protocol-v1.md`) and the gates below cover the car scenario only. For a pack with `measured: false`: `bw.gate` and `run_car` refuse to score it (`bw.gate` exits with "pack 'apartment' is not measured"; `run_car` skips the gate and never writes `results/gate.json`), `ledger.<arm>.json` becomes `{"demo": true, "pack", "disclaimer", "rows": [...]}` with a demo banner in the `.md`, and `cost.json` carries `"demo": true`. No accuracy number exists for them.
+
+Try one: `uv run python -m bw.ingest walkthrough.mp4 runs/apt01 --pack apartment`, then `uv run python -m bw.run_car runs/apt01 --dry-run`, then without `--dry-run`.
+
+To add a pack: copy `packs/apartment.yaml` to `packs/<name>.yaml`, rename it, edit the areas and the SAM concepts that find them (generic nouns, one object type each, no spatial phrases), then `uv run python -c "from bw.packs import load_pack; print(load_pack('<name>'))"` to validate. Keep `measured: false`: a pack only becomes measured by a new pre-registered protocol, never by editing the YAML. Claims map to an area when the area's exact words (hyphens as spaces) appear in the utterance, so name areas the way people say them ("windows", not "window frame set").
 
 ## Ground truth
 

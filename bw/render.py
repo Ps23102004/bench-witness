@@ -8,6 +8,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from bw.ledger import read_ledger
+
 PALETTE = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4",
            "#46f0f0", "#f032e6", "#bcf60c", "#fabebe", "#008080", "#9a6324"]
 STRIP_H = 28
@@ -132,7 +134,7 @@ def render_ledger_clip(video_path, panels_json, ledger_json, out_path, *, panel:
     """Hero clip: `seconds` of the (masked) video from 1 s before t_s, the panel's box drawn, the ledger row as a lower third."""
     pj = json.loads(Path(panels_json).read_text())
     rows = pj["panels"].get(panel) or []
-    cands = [r for r in json.loads(Path(ledger_json).read_text()) if r["panel"] == panel]
+    cands = [r for r in read_ledger(ledger_json) if r["panel"] == panel]
     row = next((r for r in cands if r.get("t_s") == t_s), cands[0] if cands else None)
     if row is None:
         raise ValueError(f"no ledger row for panel {panel!r}")

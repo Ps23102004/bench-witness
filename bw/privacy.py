@@ -1,4 +1,4 @@
-"""Privacy masking before upload: black out plates, bystanders and other cars on the 30 fps frames."""
+"""Privacy masking before upload: black out the pack's privacy concepts (car: plates, bystanders, other cars) on the 30 fps frames."""
 import argparse
 import subprocess
 from pathlib import Path
@@ -7,22 +7,23 @@ from PIL import Image, ImageDraw
 
 from bw import sam_events as se
 from bw.car_panels import _area, frame_size_from_wire
+from bw.packs import CAR, add_pack_arg, pack_for_run
 from bw.spend import SpendLog
 
-CONCEPTS = ("license plate", "vin plate", "person", "car")
+CONCEPTS = tuple(CAR.privacy_concepts)  # alias; the car's list lives in packs/car.yaml
 PAD = 0.02  # fail closed: grow every box by this fraction of the frame on each side
 HOLD = 1  # and carry it over this many neighbouring SAM frames (SAM may skip frames; the camera moves)
 
 
-def mask_frame(img, n, boxes, fps, sam_fps, src_wh=None):
+def mask_frame(img, n, boxes, fps, sam_fps, src_wh=None, subject="car"):
     """Fill privacy boxes black on frame n in place. boxes = {concept: {sam_frame: [Box]}} in src_wh pixels
-    (default: img size). The largest `car` box per frame is the subject and stays visible."""
+    (default: img size). The largest `subject` box per frame (the car) stays visible."""
     sam_n = int(round(n / fps * sam_fps))
     sx, sy = (img.width / src_wh[0], img.height / src_wh[1]) if src_wh else (1, 1)
     d = ImageDraw.Draw(img)
     for concept, frames in boxes.items():
         bs = list(frames.get(sam_n, []))
-        if concept == "car" and bs:
+        if concept == subject and bs:
             bs.remove(max(bs, key=_area))
         for b in bs:
             px, py = PAD * img.width, PAD * img.height
@@ -50,11 +51,12 @@ def _hold(frames, hold=HOLD):
     return out
 
 
-def mask_video(client, video_path, out_path, *, concepts=CONCEPTS, spend=None, max_workers=6) -> Path:
-    """SAM the 10 fps copy for each concept (max_workers at a time, one upload), then black out boxes on the 30 fps frames; no audio in the output."""
+def mask_video(client, video_path, out_path, *, concepts=None, spend=None, max_workers=6, pack=CAR) -> Path:
+    """SAM the 10 fps copy for each concept (default pack.privacy_concepts) (max_workers at a time, one upload), then black out boxes on the 30 fps frames; no audio in the output."""
     if Path(video_path).name.endswith(".masked.mp4"):
         raise ValueError(f"{video_path}: already masked; pass the original video")
     spend = spend or SpendLog()
+    concepts = tuple(concepts or pack.privacy_concepts)
     fps, (w, h), _ = se.probe(video_path)
     if not fps or fps <= 0 or fps != fps:  # fail closed before any SAM call: no frame rate, no reliable mapping
         raise ValueError(f"{video_path}: unknown frame rate ({fps}); refusing to mask")
@@ -73,9 +75,10 @@ def mask_video(client, video_path, out_path, *, concepts=CONCEPTS, spend=None, m
     if (sw < sh) != (w < h):  # ffmpeg autorotates; ffprobe reports the coded size
         w, h = h, w
     wire = wire or (sw, sh)
-    if "car" in boxes:  # the subject stays visible; other cars are held like everything else
-        others = {f: sorted(bs, key=_area)[:-1] for f, bs in boxes.pop("car").items()}
-        boxes["other car"] = others
+    subject = pack.subject_concept
+    if subject in boxes:  # the subject stays visible; other cars are held like everything else
+        others = {f: sorted(bs, key=_area)[:-1] for f, bs in boxes.pop(subject).items()}
+        boxes[f"other {subject}"] = others
     boxes = {c: _hold(fr) for c, fr in boxes.items()}
     w, h = w - w % 2, h - h % 2  # libx264 yuv420p needs even sizes
     # Decode at a constant rate resampled by timestamp (like sam_input's -r 10), so frame n is t = n / fps on both
@@ -90,7 +93,7 @@ def mask_video(client, video_path, out_path, *, concepts=CONCEPTS, spend=None, m
     try:
         while len(buf := dec.stdout.read(size)) == size:
             img = Image.frombytes("RGB", (w, h), buf)
-            enc.stdin.write(mask_frame(img, n, boxes, fps, sfps, wire).tobytes())
+            enc.stdin.write(mask_frame(img, n, boxes, fps, sfps, wire, subject=subject).tobytes())
             n += 1
         dec.stdout.close()
         dec.wait()
@@ -106,13 +109,14 @@ def mask_video(client, video_path, out_path, *, concepts=CONCEPTS, spend=None, m
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Write <run>/video.masked.mp4 with plates, people and other cars blacked out")
+    ap = argparse.ArgumentParser(description="Write <run>/video.masked.mp4 with the pack's privacy concepts blacked out (car: plates, people, other cars)")
     ap.add_argument("video")
+    add_pack_arg(ap)
     a = ap.parse_args(argv)
     from bw.config import client
     from bw.spend import SPEND_PATH, SpendLog
     src = Path(a.video)
-    print(mask_video(client(), src, src.with_name("video.masked.mp4"), spend=SpendLog(SPEND_PATH)))
+    print(mask_video(client(), src, src.with_name("video.masked.mp4"), spend=SpendLog(SPEND_PATH), pack=pack_for_run(src.parent, a.pack)))
 
 
 if __name__ == "__main__":

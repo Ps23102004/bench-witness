@@ -1,4 +1,4 @@
-"""Track car body panels with SAM 3.1: one concept request per panel -> {panel: {frame: Box}}."""
+"""Track the areas of a scenario pack (car body panels by default) with SAM 3.1: one concept request per noun -> {area: {frame: Box}}."""
 import argparse
 import json
 import re
@@ -8,14 +8,12 @@ import yaml
 from meta_sam_parser import FramePrompt, PromptBox, PromptObject, build_object_prompt
 
 from bw import sam_events as se
+from bw.packs import CAR, add_pack_arg, pack_for_run
 from bw.spend import SPEND_PATH, SpendLog
 
 PASS_GAP_S = 2.0  # no panel box for longer than this ends a walkaround pass
 
-PANELS = ["front bumper", "hood", "windshield", "roof", "trunk lid", "rear bumper",
-          "front-left door", "front-right door", "rear-left door", "rear-right door",
-          "front-left fender", "front-right fender", "rear-left quarter", "rear-right quarter",
-          "front-left wheel", "front-right wheel", "rear-left wheel", "rear-right wheel"]
+PANELS = CAR.areas  # alias; the vocabulary lives in packs/car.yaml
 
 
 def frame_size_from_wire(raw):
@@ -70,8 +68,12 @@ def _largest_per_frame(boxes_by_id, name, out):
         out[name][f] = max(bs, key=_area)
 
 
-def _name_by_pass(tracks, names, passes, sides, direction):
+def _name_by_pass(tracks, names, passes, sides, direction, naming=None):
     """{id: [Box]} -> {name: {frame: Box}}.
+
+    naming (a pack's sam_concepts rule): "single" = one object, the largest box per frame wins; "ordinal" = names go to
+    objects in the order SAM first sees them (ties: image left to right), whatever the pass; "pass_aware" = the rule below.
+    None infers the car's: single when no name has a home.
 
     A panel that is named in one pass only (_home) is looked for in that pass only. When a pass names several panels
     (two doors on the driver side), objects are named in the order SAM first sees them over time, which the walking
@@ -84,8 +86,16 @@ def _name_by_pass(tracks, names, passes, sides, direction):
     """
     out = {n: {} for n in names}
     homes = {n: _home(n) for n in names}
-    if all(h is None for h in homes.values()):  # roof, hood, windshield, trunk lid: any pass, largest box wins
+    if naming is None:
+        naming = "single" if all(h is None for h in homes.values()) else "pass_aware"
+    if naming == "single":  # roof, hood, windshield, trunk lid: any pass, largest box wins
         _largest_per_frame(tracks, names[0], out)
+        return out
+    if naming == "ordinal":
+        # ponytail: an id SAM changes mid-clip names the next area; fine for an unmeasured demo pack
+        seen = sorted(tracks, key=lambda oid: (tracks[oid][0].frame, tracks[oid][0].left + tracks[oid][0].right))
+        for name, oid in zip(names, seen):
+            out[name].update({b.frame: b for b in tracks[oid]})
         return out
     for (p0, p1), side in zip(passes, sides):
         here = sorted((n for n in names if homes[n] == side), key=lambda n: not n.startswith("front"))  # front to rear
@@ -113,13 +123,14 @@ def _passes(frames, fps):
     return out
 
 
-def track_panels(client, video_path, *, spend, max_workers=6) -> dict[str, dict[int, "se.Box"]]:
-    """One cached SAM concept request per generic noun (se.CAR_CONCEPTS), run max_workers at a time on one uploaded file;
+def track_panels(client, video_path, *, spend, max_workers=6, pack=CAR) -> dict[str, dict[int, "se.Box"]]:
+    """One cached SAM concept request per generic noun (pack.sam_concepts; the car's are se.CAR_CONCEPTS), run max_workers at a time on one uploaded file;
     raw text saved to <run>/sam/<concept>.txt.
 
     Doors, wheels, fenders, quarters and bumpers are named by walkaround pass (<run>/passes.yaml, see load_passes and
     _name_by_pass). Then, per pass (see _passes over all boxes), a panel seen in an earlier pass but absent from a later one gets one
     box-prompt request (last known box, forward propagation); raw text in <run>/sam/reinit-<panel>-<pass>.txt.
+    Only packs with reinit_concepts re-init; other packs name each area from its concept's objects as they are.
     """
     source = Path(video_path)
     video = se.sam_input(source)
@@ -133,7 +144,7 @@ def track_panels(client, video_path, *, spend, max_workers=6) -> dict[str, dict[
         return se.segment_many(client, video, jobs, sam_file=sam_file, nframes=nframes, spend=spend, max_workers=max_workers)
 
     try:
-        concepts = list(se.CAR_CONCEPTS.items())
+        concepts = list(pack.concept_areas.items())
         raws = request([(c, f"{video} {c}", None) for c, _ in concepts])  # raises after the others finish; nothing is written
         size, tracks = None, {}
         for (concept, _), raw in zip(concepts, raws):
@@ -144,8 +155,8 @@ def track_panels(client, video_path, *, spend, max_workers=6) -> dict[str, dict[
         order, direction = load_passes(source.parent)
         sides = (order + [None] * len(passes))[:len(passes)]  # passes beyond the order name no side panels
         for concept, names in concepts:
-            out.update(_name_by_pass(tracks[concept], names, passes, sides, direction))
-        for panel, t in out.items():
+            out.update(_name_by_pass(tracks[concept], names, passes, sides, direction, pack.sam_concepts[concept].naming))
+        for panel, t in (out.items() if pack.reinit_concepts else ()):
             for i, (p0, _) in enumerate(passes):
                 before = [f for f in t if f < p0]
                 end = passes[i + 1][0] if i + 1 < len(passes) else float('inf')
@@ -170,7 +181,7 @@ def panel_stability(tracks, n_frames) -> dict[str, float]:
     return {p: len(t) / n_frames if n_frames > 0 else 0.0 for p, t in tracks.items()}
 
 
-MULTI_OBJECT = {c for c, names in se.CAR_CONCEPTS.items() if len(names) > 1}  # door, wheel, bumper, fender, quarter panel
+MULTI_OBJECT = CAR.multi_object  # door, wheel, bumper, fender, quarter panel
 HANDOFF_IOU = 0.5
 
 
@@ -181,11 +192,11 @@ def _iou(a, b):
     return inter / (_area(a) + _area(b) - inter) if inter else 0.0
 
 
-def id_swaps(raw_text_by_panel) -> int:
+def id_swaps(raw_text_by_panel, pack=CAR) -> int:
     """Gate criterion 1. Per frame whose predecessor also has boxes, ids that vanished and ids that appeared.
 
     Keyed by SAM concept (the name of its sam/<concept>.txt). A single-object concept counts min(vanished, appeared).
-    A multi-object concept (MULTI_OBJECT: several doors, wheels...) counts only identity handoffs: a vanished and an
+    A multi-object concept (pack.multi_object: several doors, wheels...) counts only identity handoffs: a vanished and an
     appeared id whose boxes overlap with IoU above HANDOFF_IOU, matched one to one. One door leaving while another
     enters elsewhere is not a swap.
     """
@@ -200,7 +211,7 @@ def id_swaps(raw_text_by_panel) -> int:
                 continue
             prev = boxes[f - 1]
             gone, new = [i for i in prev if i not in cur], [i for i in cur if i not in prev]
-            if concept not in MULTI_OBJECT:
+            if concept not in pack.multi_object:
                 n += min(len(gone), len(new))
                 continue
             pairs = sorted(((_iou(prev[g], cur[a]), g, a) for g in gone for a in new), reverse=True)
@@ -222,16 +233,18 @@ def write_panels(path, tracks, fps, frame_size, n_frames=None):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Track car panels with SAM 3.1 and write panels.json")
+    ap = argparse.ArgumentParser(description="Track the pack's areas (car panels by default) with SAM 3.1 and write panels.json")
     ap.add_argument("video")
+    add_pack_arg(ap)
     ap.add_argument("--spend-log", default=SPEND_PATH)
     args = ap.parse_args(argv)
 
     from bw.config import client as make_client
     source = Path(args.video)
-    tracks = track_panels(make_client(), source, spend=SpendLog(args.spend_log))
+    pack = pack_for_run(source.parent, args.pack)
+    tracks = track_panels(make_client(), source, spend=SpendLog(args.spend_log), pack=pack)
     fps, size, nframes = se.probe(se.sam_input(source))
-    for c in se.CAR_CONCEPTS:  # displayed size from the wire beats the probed size
+    for c in pack.sam_concepts:  # displayed size from the wire beats the probed size
         wire = frame_size_from_wire((source.parent / "sam" / f"{c}.txt").read_text())
         if wire:
             size = wire
