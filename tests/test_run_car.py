@@ -201,3 +201,10 @@ def test_cap_check_uses_the_itemised_estimate(tmp_path, monkeypatch):
     with pytest.raises(SpendCapExceeded, match=r"est \$13\.57"):  # 4.50 SAM + 0.0075 voice + 0.96 whole_video + 8.10 frame arms
         run_car.run_car(run, client=api, http=FakeHttp(), spend_path=spend_path, out_dir=tmp_path / "results")
     assert api.calls == 0
+
+
+def test_main_missing_video_is_a_clean_error(tmp_path, capsys):
+    import pytest
+    with pytest.raises(SystemExit) as e:
+        run_car.main([str(tmp_path / "nope"), "--dry-run"])
+    assert e.value.code == 2 and "video.mp4 not found" in capsys.readouterr().err

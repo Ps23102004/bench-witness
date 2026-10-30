@@ -127,6 +127,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.runs < 1:
         ap.error("--runs must be >= 1")
+    if not (Path(a.run_dir) / "video.mp4").is_file():
+        ap.error(f"{a.run_dir}/video.mp4 not found: film the car and save it there first")
     if a.dry_run:
         print(dry_run(a.run_dir, a.arms, a.runs, spend_path=SPEND_PATH))
         return
