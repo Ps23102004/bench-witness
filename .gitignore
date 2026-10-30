@@ -5,3 +5,4 @@ runs/*/video*
 __pycache__/
 probe-results/
 cache/
+.serena/
