@@ -63,7 +63,7 @@ def _resolve(raw, fits, source):
             "physical_params": {n: derived[n] for n in names if n in derived}, "caveats": caveats, "source": source}
 
 
-def choose_model(client, fits, *, context=None, no_wonder=False, spend=None, model="muse-wonder-1.0", effort="low"):
+def choose_model(client, fits, *, context=None, no_wonder=False, spend=None, model="muse-wonder-1.0", effort="low", note="phys judge"):
     """{chosen_model, reason, physical_params {name: {value, se, unit}}, caveats, confidence, source}.
 
     no_wonder: lowest AIC, no client needed. Otherwise one structured-output call, cached by prompt hash;
@@ -87,7 +87,7 @@ def choose_model(client, fits, *, context=None, no_wonder=False, spend=None, mod
             text={"format": {"type": "json_schema", "name": "ModelChoice", "schema": SCHEMA}},
             input=[{"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}])
         if spend is not None:
-            spend.record(model, resp.usage, cost_from_usage(model, resp.usage), "phys judge")
+            spend.record(model, resp.usage, cost_from_usage(model, resp.usage), note)
         json.loads(resp.output_text)  # truncated or invalid JSON must not enter the cache
         return resp.output_text
 

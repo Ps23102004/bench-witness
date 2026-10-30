@@ -40,6 +40,7 @@ def main(argv=None):
     ap.add_argument("--mass-kg", type=float, help="mass on the spring -> k")
     ap.add_argument("--no-wonder", action="store_true", help="pick the lowest-AIC model; no Muse call")
     ap.add_argument("--out-dir", help="default: the video's directory")
+    ap.add_argument("--cap-usd", type=float, help="hard spend cap for this run (default: the SpendLog default)")
     ap.add_argument("--spend-log", default=SPEND_PATH)
     a = ap.parse_args(argv)
 
@@ -49,7 +50,7 @@ def main(argv=None):
 
     out = Path(a.out_dir or Path(a.video).parent)
     out.mkdir(parents=True, exist_ok=True)
-    client, spend = _LazyClient(), SpendLog(a.spend_log)
+    client, spend = _LazyClient(), SpendLog(a.spend_log, **({} if a.cap_usd is None else {"cap_usd": a.cap_usd}))
     traj = track_object(client, a.video, a.target, reference_phrase=a.reference if a.scale_mm_per_px is None else None, spend=spend)
     (out / "trajectory.json").write_text(json.dumps(traj, indent=1))
 
@@ -64,7 +65,7 @@ def main(argv=None):
                "fps": traj["fps"], "samples": traj["n"], "duration_s": round(traj["t_s"][-1] - traj["t_s"][0], 2),
                "scale_mm_per_px": round(m * 1000, 5), "scale_rel_unc": round(scale["rel_unc"], 4)}
     try:
-        choice = choose_model(client, fits, context=context, no_wonder=a.no_wonder, spend=spend)
+        choice = choose_model(client, fits, context=context, no_wonder=a.no_wonder, spend=spend, note=f"phys judge {out}")
     except ChoiceRejected as e:
         choice = choose_model(None, fits, no_wonder=True)
         choice["caveats"].insert(0, f"Wonder's choice was rejected ({e}); fell back to lowest AIC")

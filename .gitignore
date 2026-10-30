@@ -4,5 +4,10 @@
 runs/*/video*
 __pycache__/
 probe-results/
-cache/
+cache/*
+!cache/*.txt
 .serena/
+# bracket classes ([PFS]) never match under core.ignorecase=true (macOS default), so one line per prefix
+!runs/P*/sam-input*.mp4
+!runs/F*/sam-input*.mp4
+!runs/S*/sam-input*.mp4
