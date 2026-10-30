@@ -76,17 +76,7 @@ def test_track_panels_one_request_per_concept_and_cached(tmp_path, monkeypatch):
     assert len((tmp_path / "s.jsonl").read_text().splitlines()) == len(lines)
 
 
-def test_doors_named_by_horizontal_order(tmp_path, monkeypatch):
-    two = "<0f>5<|box;x1=300;y1=0;x2=399;y2=99;w=640;h=480|>,2<|box;x1=0;y1=0;x2=99;y2=99;w=640;h=480|>\n"
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(se, "probe", lambda v: (10.0, (640, 480), 1))
-    monkeypatch.setattr(se, "sam_input", lambda v: v)
-    tracks = track_panels(FakeSam(lambda c: two if c == "door" else ""), make_video(tmp_path), spend=SpendLog(tmp_path / "s.jsonl"))
-    assert tracks["front-left door"][0].left == 0 and tracks["front-right door"][0].left == 300
-    assert tracks["rear-left door"] == {}
-
-
-def test_lost_door_reinitialised_with_box_prompt(tmp_path, monkeypatch):
+def test_lost_panel_reinitialised_with_box_prompt(tmp_path, monkeypatch):
     gap = int(PASS_GAP_S * 10) + 50
     late = f"<{gap}f>0<|box;x1=1;y1=1;x2=9;y2=9;w=1280;h=720|>\n"
     prompts = []
@@ -95,7 +85,7 @@ def test_lost_door_reinitialised_with_box_prompt(tmp_path, monkeypatch):
         if text.startswith("<"):
             prompts.append(text)
             return f"<{gap + 1}f>1<|box;x1=20;y1=20;x2=60;y2=60;w=1280;h=720|>\n"
-        return {"door": WIRE_L, "hood": WIRE_L + late}.get(text, "")
+        return {"roof": WIRE_L, "hood": WIRE_L + late}.get(text, "")
 
     fake = FakeSam(on_call)
     monkeypatch.chdir(tmp_path)
@@ -104,7 +94,7 @@ def test_lost_door_reinitialised_with_box_prompt(tmp_path, monkeypatch):
     tracks = track_panels(fake, make_video(tmp_path), spend=SpendLog(tmp_path / "s.jsonl"))
     assert len(prompts) == 1 and prompts[0].startswith(f"<{gap}f>1<|box;x1=14;y1=10;x2=104;y2=200")
     assert fake.metas[-1]["propagation_direction"] == "forward"
-    assert tracks["front-left door"][gap + 1].left == 20
+    assert tracks["roof"][gap + 1].left == 20
     assert gap + 1 not in tracks["hood"]  # hood was not lost, so no re-init
 
 

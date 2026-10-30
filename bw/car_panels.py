@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+import yaml
 from meta_sam_parser import FramePrompt, PromptBox, PromptObject, build_object_prompt
 
 from bw import sam_events as se
@@ -27,21 +28,77 @@ def _area(b):
     return (b.right - b.left) * (b.bottom - b.top)
 
 
-def _name_by_order(tracks, names):
-    """{id: [Box]} -> {name: {frame: Box}}: per frame keep the len(names) largest boxes, name them left to right.
+SIDES = ("front", "driver-side", "rear", "passenger-side")
+DIRECTIONS = ("counterclockwise", "clockwise")
 
-    ponytail: names follow horizontal rank, not true car orientation (SAM cannot tell left from right);
-    a lone visible door is named the first door. Add orientation from the walkaround direction if crops need it.
+
+def load_passes(run_dir):
+    """(order, direction) from <run>/passes.yaml: which side of the car each walkaround pass films, and which way you walked.
+
+    Default: counterclockwise, front -> driver side -> rear -> passenger side (clockwise swaps the two sides).
     """
+    path = Path(run_dir) / "passes.yaml"
+    cfg = yaml.safe_load(path.read_text()) if path.exists() else {}
+    cfg = {} if cfg is None else cfg
+    direction = cfg.get("direction", DIRECTIONS[0]) if isinstance(cfg, dict) else None
+    if direction not in DIRECTIONS:
+        raise ValueError(f"{path}: want a mapping with direction one of {DIRECTIONS}")
+    order = cfg.get("order", list(SIDES) if direction == "counterclockwise" else [SIDES[0], SIDES[3], SIDES[2], SIDES[1]])
+    if not isinstance(order, list) or not order or not set(order) <= set(SIDES):
+        raise ValueError(f"{path}: order must be a list drawn from {SIDES}")
+    return order, direction
+
+
+def _home(panel):
+    """The pass side a panel is named in, or None when any pass may name it.
+
+    ponytail: driver side = left (left-hand drive); add a passes.yaml key if a right-hand-drive car is ever filmed.
+    """
+    if "-left" in panel:
+        return "driver-side"
+    if "-right" in panel:
+        return "passenger-side"
+    return ("front" if panel.startswith("front") else "rear") if panel.endswith("bumper") else None
+
+
+def _largest_per_frame(boxes_by_id, name, out):
     by_frame = {}
-    for boxes in tracks.values():
+    for boxes in boxes_by_id.values():
         for b in boxes:
             by_frame.setdefault(b.frame, []).append(b)
-    out = {n: {} for n in names}
     for f, bs in by_frame.items():
-        keep = sorted(sorted(bs, key=_area, reverse=True)[:len(names)], key=lambda b: b.left + b.right)
-        for n, b in zip(names, keep):
-            out[n][f] = b
+        out[name][f] = max(bs, key=_area)
+
+
+def _name_by_pass(tracks, names, passes, sides, direction):
+    """{id: [Box]} -> {name: {frame: Box}}.
+
+    A panel that is named in one pass only (_home) is looked for in that pass only. When a pass names several panels
+    (two doors on the driver side), objects are named in the order SAM first sees them over time, which the walking
+    direction maps onto the car: walking counterclockwise you meet the driver side front to rear and the passenger side
+    rear to front. Objects that first appear in the same frame fall back to view geometry: the camera faces the side,
+    so the car's front is on the image left for the driver side and on the right for the passenger side.
+
+    ponytail: a SAM id that changes mid-pass loses its later frames (the gate fails such runs on id swaps anyway);
+    merge handoffs here if that proves too strict.
+    """
+    out = {n: {} for n in names}
+    homes = {n: _home(n) for n in names}
+    if all(h is None for h in homes.values()):  # roof, hood, windshield, trunk lid: any pass, largest box wins
+        _largest_per_frame(tracks, names[0], out)
+        return out
+    for (p0, p1), side in zip(passes, sides):
+        here = sorted((n for n in names if homes[n] == side), key=lambda n: not n.startswith("front"))  # front to rear
+        in_pass = {oid: [b for b in boxes if p0 <= b.frame <= p1] for oid, boxes in tracks.items()}
+        in_pass = {oid: boxes for oid, boxes in in_pass.items() if boxes}
+        if len(here) == 1:
+            _largest_per_frame(in_pass, here[0], out)
+        elif here:
+            front_to_rear = (side == "driver-side") == (direction == "counterclockwise")
+            sign = (1 if side == "driver-side" else -1) * (1 if front_to_rear else -1)  # image x ascending = time order on ties
+            seen = sorted(in_pass, key=lambda oid: (in_pass[oid][0].frame, sign * (in_pass[oid][0].left + in_pass[oid][0].right)))
+            for name, oid in zip(here if front_to_rear else here[::-1], seen):
+                out[name].update({b.frame: b for b in in_pass[oid]})
     return out
 
 
@@ -60,7 +117,8 @@ def track_panels(client, video_path, *, spend, max_workers=6) -> dict[str, dict[
     """One cached SAM concept request per generic noun (se.CAR_CONCEPTS), run max_workers at a time on one uploaded file;
     raw text saved to <run>/sam/<concept>.txt.
 
-    Then, per pass (see _passes over all panels), a panel seen in an earlier pass but absent from a later one gets one
+    Doors, wheels, fenders, quarters and bumpers are named by walkaround pass (<run>/passes.yaml, see load_passes and
+    _name_by_pass). Then, per pass (see _passes over all boxes), a panel seen in an earlier pass but absent from a later one gets one
     box-prompt request (last known box, forward propagation); raw text in <run>/sam/reinit-<panel>-<pass>.txt.
     """
     source = Path(video_path)
@@ -77,16 +135,22 @@ def track_panels(client, video_path, *, spend, max_workers=6) -> dict[str, dict[
     try:
         concepts = list(se.CAR_CONCEPTS.items())
         raws = request([(c, f"{video} {c}", None) for c, _ in concepts])  # raises after the others finish; nothing is written
-        size = None
-        for (concept, names), raw in zip(concepts, raws):
+        size, tracks = None, {}
+        for (concept, _), raw in zip(concepts, raws):
             (sam_dir / f"{concept}.txt").write_text(raw)
             size = size or frame_size_from_wire(raw)
-            out.update(_name_by_order(se.tracks_from_result(raw, fps), names))
-        passes = _passes({f for t in out.values() for f in t}, fps)
+            tracks[concept] = se.tracks_from_result(raw, fps)
+        passes = _passes({b.frame for ts in tracks.values() for boxes in ts.values() for b in boxes}, fps)
+        order, direction = load_passes(source.parent)
+        sides = (order + [None] * len(passes))[:len(passes)]  # passes beyond the order name no side panels
+        for concept, names in concepts:
+            out.update(_name_by_pass(tracks[concept], names, passes, sides, direction))
         for panel, t in out.items():
             for i, (p0, _) in enumerate(passes):
                 before = [f for f in t if f < p0]
                 end = passes[i + 1][0] if i + 1 < len(passes) else float('inf')
+                if _home(panel) not in (None, sides[i]):
+                    continue  # a driver-side door is not looked for in the rear pass
                 if not before or any(p0 <= f < end for f in t):
                     continue
                 last = t[max(before)]
