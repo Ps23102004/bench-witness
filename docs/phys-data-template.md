@@ -7,13 +7,10 @@ Commit each row BEFORE running that clip.
 | id | system | pivot-to-ball-top length (m) | mass (kg) | fps | resolution | camera distance (m) | trim start-end (s) | raw sha256 | filmed (time) | note |
 |---|---|---|---|---|---|---|---|---|---|---|
 | P0 | pilot pendulum 0.5 m | <<FILL>> | | <<FILL>> | | | | | | PILOT |
-| F0 | pilot drop | | | <<FILL>> | | | | | | PILOT |
 | P1 | pendulum ~0.30 | <<FILL>> | | | | | | | | |
 | P2 | pendulum ~0.50 | <<FILL>> | | | | | | | | |
 | P3 | pendulum ~0.75 | <<FILL>> | | | | | | | | |
 | P4 | pendulum ~1.00 | <<FILL>> | | | | | | | | |
 | P5 | held-out ~0.60 | <<FILL>> | | | | | | | | T_pred (s) committed first: <<FILL>> |
-| F1 | drop | | | | | | | | | exploratory |
-| F2 | drop | | | | | | | | | exploratory |
 
 Re-takes (reason, logged before the original is run): <<FILL or none>>

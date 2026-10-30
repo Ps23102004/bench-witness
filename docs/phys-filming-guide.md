@@ -1,5 +1,8 @@
 # g From a Phone: filming guide
 
+> **For the pre-registered runs, `docs/phys-protocol-v1.md` overrides this guide**: the target phrase is "orange ball", pendulum amplitude at most 10 degrees, length measured from the pivot to the top of the ball plus the ball radius, and drops are not part of the test (SAM's 10 fps copy gives too few samples for a short fall).
+
+
 The pipeline (`uv run python -m bw.phys.run runs/pNN/video.mp4 --target "red ball" --reference "credit card" --length-m 0.5`) tracks one object with SAM 3.1, sets the scale from a reference of known width, fits five candidate models (free fall, damped pendulum, damped spring-mass, projectile, incline slide), and reports the chosen model's parameters with standard errors. Every number comes from the fit. A bad clip makes a bad number, so film carefully.
 
 ## Setup checklist

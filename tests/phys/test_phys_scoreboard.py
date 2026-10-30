@@ -253,14 +253,13 @@ def _model(name, aic):
 def test_exploratory_model_choice(env):
     put(env.runs, "P2", {"choice": {"chosen_model": "damped_pendulum", "source": "wonder"}, "context": {},
                          "fits": [_model("free_fall", -10.0), _model("damped_pendulum", -50.0)]}, "blind")
-    put(env.runs, "F1", {"choice": {"chosen_model": "projectile", "source": "wonder"}, "context": {},
-                         "fits": [_model("free_fall", -90.0), _model("projectile", -80.0)]}, "blind")
+    put(env.runs, "P3", {"choice": {"chosen_model": "projectile", "source": "wonder"}, "context": {},
+                         "fits": [_model("damped_pendulum", -90.0), _model("projectile", -80.0)]}, "blind")
     b = env()
     mc = {r["id"]: r for r in b["exploratory"]["model_choice"]}
-    assert set(mc) == {"P2", "P3", "F1", "F2"}
-    assert mc["P2"]["agree"] is True and mc["F1"]["agree"] is False
-    assert mc["F1"]["wonder"] == "projectile" and mc["F1"]["lowest_aic"] == "free_fall"
-    assert mc["P3"]["agree"] is None
+    assert set(mc) == {"P2", "P3"}  # drops are not part of the protocol
+    assert mc["P2"]["agree"] is True and mc["P3"]["agree"] is False
+    assert mc["P3"]["wonder"] == "projectile" and mc["P3"]["lowest_aic"] == "damped_pendulum"
     md = sb.render_md(b)
     assert "EXPLORATORY" in md and "no pass or fail" in md.lower()
 

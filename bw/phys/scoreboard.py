@@ -22,7 +22,7 @@ from bw.spend import SPEND_PATH
 
 A_IDS = ("P1", "P2", "P3", "P4")
 D_ID = "P5"
-EXPLORATORY_MODEL_IDS = ("P2", "P3", "F1", "F2")
+EXPLORATORY_MODEL_IDS = ("P2", "P3")  # protocol section 3: drops are not part of the test
 E_LIMIT = 0.03            # |e_i| <= 3%
 T_LIMIT = 0.02            # |T_meas - T_pred| / T_pred <= 2%
 SIGMA_L_M = 0.003         # tape length uncertainty, 3 mm

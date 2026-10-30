@@ -1,14 +1,13 @@
 # g From a Phone: runbook (lite protocol v1)
 
-Spec: `docs/phys-protocol-v1.md` (do not edit once sealed). Filming tips: `docs/phys-filming-guide.md`. Run everything from the repo root. `$ID` is a clip id (P1..P5, F1, F2; pilot P0, F0).
+Spec: `docs/phys-protocol-v1.md` (do not edit once sealed). Filming tips: `docs/phys-filming-guide.md`. Run everything from the repo root. `$ID` is a clip id (P1..P5; pilot P0).
 
 ## Before the first real clip
 1. `cp docs/phys-data-template.md docs/phys-data.md`, then fill the site line: `latitude (0.1 deg) 40.7, elevation (m) 10`, ball `diameter (mm) 40` (a number follows each label; the scoreboard reads these).
-2. Pilot (not a claim): film P0 (0.5 m, 40 s) and F0 (drop with the card), prepare them as in step 4, then:
+2. Pilot (not a claim): film P0 (a 0.5 m pendulum, 40 s, card in frame), prepare it as in step 4, then:
 ```bash
 BW_UNSEALED=1 uv run python -m bw.phys.run runs/P0/video.mp4 --target "orange ball" --reference "credit card" --length-m L --no-wonder --cap-usd 2 --out-dir runs/P0/measure
-BW_UNSEALED=1 uv run python -m bw.phys.run runs/F0/video.mp4 --target "orange ball" --reference "credit card" --no-wonder --cap-usd 2 --out-dir runs/F0/measure
-uv run python -c "from bw.spend import SpendLog; SpendLog().record('pilot', None, 0, 'PILOT marker: P0 and F0 lines above')"
+uv run python -c "from bw.spend import SpendLog; SpendLog().record('pilot', None, 0, 'PILOT marker: P0 lines above')"
 ```
    Check the kill criteria in section 6 on `runs/*/measure/overlay.mp4` and `trajectory.json`. Both rows carry `PILOT` in the note column; they are listed but never counted.
 3. Seal (the data file is not sealed, the protocol is): `uv run python -m bw.seal --protocol phys`, then `git add docs/phys-protocol.sha256 && git commit -m "seal phys protocol"`. No real run before this commit.
@@ -28,8 +27,8 @@ git add docs/phys-data.md && git commit -m "data: $ID row"
 python3 -c "print(round(TAPE + DIAMETER_MM / 2000, 4))"
 uv run python -m bw.phys.run runs/$ID/video.mp4 --target "orange ball" --reference "credit card" --length-m L --no-wonder --cap-usd 40 --out-dir runs/$ID/measure
 ```
-   Drops (F1, F2): the same command without `--length-m`. A clip that has been run is final; a re-take needs its reason logged in the data file first.
-7. Exploratory, P2, P3, F1, F2 only. Model choice by Wonder (SAM is cached, so this costs one text call):
+   A clip that has been run is final; a re-take needs its reason logged in the data file first.
+7. Exploratory, P2 and P3 only. Model choice by Wonder (SAM is cached, so this costs one text call):
 ```bash
 uv run python -m bw.phys.run runs/$ID/video.mp4 --target "orange ball" --reference "credit card" --length-m L --cap-usd 40 --out-dir runs/$ID/blind
 ```
