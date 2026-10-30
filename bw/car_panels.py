@@ -170,15 +170,46 @@ def panel_stability(tracks, n_frames) -> dict[str, float]:
     return {p: len(t) / n_frames if n_frames > 0 else 0.0 for p, t in tracks.items()}
 
 
+MULTI_OBJECT = {c for c, names in se.CAR_CONCEPTS.items() if len(names) > 1}  # door, wheel, bumper, fender, quarter panel
+HANDOFF_IOU = 0.5
+
+
+def _iou(a, b):
+    w = min(a.right, b.right) - max(a.left, b.left)
+    h = min(a.bottom, b.bottom) - max(a.top, b.top)
+    inter = max(w, 0) * max(h, 0)
+    return inter / (_area(a) + _area(b) - inter) if inter else 0.0
+
+
 def id_swaps(raw_text_by_panel) -> int:
-    """Per frame whose predecessor also has boxes: ids that vanished and ids that appeared count as swaps (min of the two)."""
+    """Gate criterion 1. Per frame whose predecessor also has boxes, ids that vanished and ids that appeared.
+
+    Keyed by SAM concept (the name of its sam/<concept>.txt). A single-object concept counts min(vanished, appeared).
+    A multi-object concept (MULTI_OBJECT: several doors, wheels...) counts only identity handoffs: a vanished and an
+    appeared id whose boxes overlap with IoU above HANDOFF_IOU, matched one to one. One door leaving while another
+    enters elsewhere is not a swap.
+    """
     n = 0
-    for raw in raw_text_by_panel.values():
-        ids = {}
-        for oid, boxes in se.tracks_from_result(raw, 1).items():
-            for b in boxes:
-                ids.setdefault(b.frame, set()).add(oid)
-        n += sum(min(len(s - ids[f - 1]), len(ids[f - 1] - s)) for f, s in ids.items() if f - 1 in ids)
+    for concept, raw in raw_text_by_panel.items():
+        boxes = {}
+        for oid, bs in se.tracks_from_result(raw, 1).items():
+            for b in bs:
+                boxes.setdefault(b.frame, {})[oid] = b
+        for f, cur in boxes.items():
+            if f - 1 not in boxes:
+                continue
+            prev = boxes[f - 1]
+            gone, new = [i for i in prev if i not in cur], [i for i in cur if i not in prev]
+            if concept not in MULTI_OBJECT:
+                n += min(len(gone), len(new))
+                continue
+            pairs = sorted(((_iou(prev[g], cur[a]), g, a) for g in gone for a in new), reverse=True)
+            used_g, used_a = set(), set()
+            for iou, g, a in pairs:
+                if iou > HANDOFF_IOU and g not in used_g and a not in used_a:
+                    used_g.add(g)
+                    used_a.add(a)
+                    n += 1
     return n
 
 

@@ -106,3 +106,43 @@ def test_id_swaps_counts_one_id_change_among_several():
 
 def test_panel_stability_zero_frames():
     assert panel_stability({"hood": {}}, 0) == {"hood": 0.0}
+
+
+def _wire(*frames):
+    """frames = [[(id, x1)...], ...]; 100 px wide boxes, one frame step apart."""
+    return "".join(f"<{f}f>" + ",".join(f"{i}<|box;x1={x};y1=0;x2={x + 99};y2=99;w=640;h=480|>" for i, x in objs) + "\n"
+                   for f, objs in enumerate(frames))
+
+
+def test_id_swaps_multi_object_handoff_counts():
+    # door 1 keeps its place, door 2 becomes door 3 on the same spot: identity handoff
+    raw = _wire([(1, 0), (2, 300)], [(1, 0), (3, 305)])
+    assert id_swaps({"door": raw}) == 1
+    assert id_swaps({"wheel": raw}) == 1 and id_swaps({"bumper": raw}) == 1
+
+
+def test_id_swaps_multi_object_exit_plus_entry_is_not_a_swap():
+    # one door leaves the frame while another enters somewhere else
+    raw = _wire([(1, 0), (2, 300)], [(1, 0), (3, 500)])
+    assert id_swaps({"door": raw}) == 0
+    assert id_swaps({"door": _wire([(1, 0)], [])}) == 0  # plain exit
+    assert id_swaps({"door": _wire([], [(1, 0)])}) == 0  # plain entry
+
+
+def test_id_swaps_single_object_concept_keeps_strict_rule():
+    raw = _wire([(1, 0), (2, 300)], [(1, 0), (3, 500)])
+    assert id_swaps({"hood": raw}) == 1  # one id vanished and one appeared, wherever
+    assert id_swaps({"roof": _wire([(1, 0)], [(2, 0)])}) == 1
+
+
+def test_id_swaps_handoff_needs_iou_above_half_and_pairs_one_to_one():
+    just_over = _wire([(1, 0)], [(2, 30)])  # IoU = 70 / 130 = 0.54
+    just_under = _wire([(1, 0)], [(2, 40)])  # IoU = 60 / 140 = 0.43
+    assert id_swaps({"door": just_over}) == 1 and id_swaps({"door": just_under}) == 0
+    # two ids vanish, one appears over both: only one handoff
+    assert id_swaps({"door": _wire([(1, 0), (2, 10)], [(3, 5)])}) == 1
+
+
+def test_id_swaps_only_looks_one_frame_step_back():
+    raw = _wire([(1, 0)], [], [(2, 0)])  # a frame with no boxes between: exit then entry, not a handoff
+    assert id_swaps({"door": raw}) == 0
