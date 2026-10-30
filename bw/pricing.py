@@ -10,6 +10,8 @@ SAM_USD_PER_1K_FRAMES = 0.20
 SAM_MIN_FRAMES_PER_VIDEO = 50
 SAM_USD_PER_1K_IMAGES = 2.50
 VOICE_USD_PER_HOUR = 0.18
+WONDER_VIDEO_USD_PER_2MIN = 0.16  # whole_video arm
+WONDER_IMAGE_REQUEST_USD = 0.05  # conservative cost of one 12-image frame-arm request
 
 # Roast-room cash rule for the $150 credits.
 PROBE_CAP_USD = 15.0

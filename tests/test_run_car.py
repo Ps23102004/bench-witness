@@ -143,3 +143,61 @@ def test_one_car_gate_does_not_clobber_passing_gate(tmp_path, monkeypatch):
 def test_runs_zero_rejected(tmp_path):
     with pytest.raises(ValueError):
         run_car.run_car(tmp_path, client=None, http=None, runs=0)
+
+
+def test_estimate_items_upper_bound_arithmetic():
+    # 150 s clip at 10 fps = 1500 frames; 4 privacy + 9 panel + 2 re-init allowances = 15 SAM requests at $0.30
+    items = run_car.estimate_items(frames=1500, duration_s=150, arms=run_car.ARMS, runs=3)
+    assert items["sam privacy: 4 requests x 1500 frames"] == pytest.approx(1.20)
+    assert items["sam panels: 9 requests x 1500 frames"] == pytest.approx(2.70)
+    assert items["sam re-init allowance: 2 requests x 1500 frames"] == pytest.approx(0.60)
+    assert items["voice: 150 s"] == pytest.approx(150 / 3600 * 0.18)
+    assert items["wonder whole_video: 3 runs x 2 x 2 min"] == pytest.approx(3 * 2 * 0.16)  # 150 s rounds up to two 2-minute blocks
+    for arm in ("sam_crops", "voice_frames", "uniform_frames"):
+        assert items[f"wonder {arm}: 3 runs x 18 panels"] == pytest.approx(18 * 3 * 0.05)
+    assert sum(items.values()) == pytest.approx(4.50 + 0.0075 + 0.96 + 8.10)
+
+
+def test_estimate_items_floor_and_arm_selection():
+    items = run_car.estimate_items(frames=10, duration_s=30, arms=["sam_crops"], runs=1)
+    assert items["sam privacy: 4 requests x 10 frames"] == pytest.approx(4 * 0.01)  # 50-frame minimum per request
+    assert set(items) == {k for k in items if "whole_video" not in k and "voice_frames" not in k and "uniform" not in k}
+    assert sum(items.values()) == pytest.approx(15 * 0.01 + 30 / 3600 * 0.18 + 18 * 0.05)
+
+
+def test_estimate_usd_probes_the_sam_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(se, "sam_input", lambda v: v)
+    monkeypatch.setattr(se, "probe", lambda v: (10.0, (1280, 720), 1500))
+    assert run_car.estimate_usd(tmp_path / "video.mp4", ["whole_video"], 1) == pytest.approx(15 * 0.30 + 150 / 3600 * 0.18 + 2 * 0.16)
+
+
+def test_dry_run_prints_itemised_estimate_and_spend_without_api(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    run = tmp_path / "runs" / "c01"
+    run.mkdir(parents=True)
+    (run / "video.mp4").write_bytes(b"x")
+    monkeypatch.setattr(se, "sam_input", lambda v: v)
+    monkeypatch.setattr(se, "probe", lambda v: (10.0, (1280, 720), 1500))
+    monkeypatch.setattr("bw.config.client", lambda: pytest.fail("dry run must not build an API client"))
+    monkeypatch.setattr(run_car, "SPEND_PATH", tmp_path / "spend.jsonl")
+    SpendLog(tmp_path / "spend.jsonl").record("sam-3.1", None, 1.25)
+    run_car.main([str(run), "--dry-run", "--arms", "sam_crops", "--runs", "2"])
+    out = capsys.readouterr().out
+    assert "sam privacy: 4 requests x 1500 frames" in out and "$1.20" in out
+    assert "wonder sam_crops: 2 runs x 18 panels" in out and "$1.80" in out
+    assert "estimate total: $" in out and "spent so far: $1.25" in out and "cap: $40" in out
+    assert not (run / "video.masked.mp4").exists() and not (run / "sam").exists()
+
+
+def test_cap_check_uses_the_itemised_estimate(tmp_path, monkeypatch):
+    run = tmp_path / "c01"
+    run.mkdir()
+    (run / "video.mp4").write_bytes(b"x")
+    monkeypatch.setattr(se, "sam_input", lambda v: v)
+    monkeypatch.setattr(se, "probe", lambda v: (10.0, (1280, 720), 1500))
+    spend_path = tmp_path / "spend.jsonl"
+    SpendLog(spend_path).record("muse-wonder-1.0", None, 30.0)
+    api = FakeApi()
+    with pytest.raises(SpendCapExceeded, match=r"est \$13\.57"):  # 4.50 SAM + 0.0075 voice + 0.96 whole_video + 8.10 frame arms
+        run_car.run_car(run, client=api, http=FakeHttp(), spend_path=spend_path, out_dir=tmp_path / "results")
+    assert api.calls == 0

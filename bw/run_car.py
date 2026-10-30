@@ -1,19 +1,22 @@
 """One command per car: mask -> track panels -> transcribe claims -> judge every arm -> ledgers -> gate -> hero clip."""
 import argparse
 import json
+import math
 from pathlib import Path
 
 from bw import render
 from bw import sam_events as se
-from bw.car_judge import ARMS, DEFAULT_ESTIMATE_USD, judge_car
-from bw.car_panels import frame_size_from_wire, track_panels, write_panels
+from bw.car_judge import ARMS, judge_car
+from bw.car_panels import PANELS, frame_size_from_wire, track_panels, write_panels
 from bw.ledger import build_ledger, write_ledger
-from bw.pricing import ABLATION_CAP_USD, VOICE_USD_PER_HOUR, sam_video_cost_usd
+from bw.pricing import (ABLATION_CAP_USD, VOICE_USD_PER_HOUR, WONDER_IMAGE_REQUEST_USD, WONDER_VIDEO_USD_PER_2MIN,
+                        sam_video_cost_usd)
 from bw.privacy import CONCEPTS, mask_video
 from bw.spend import SPEND_PATH, SpendCapExceeded, SpendLog
 from bw.voice_claims import claims_from_turns, extract_audio, transcribe, write_claims
 
 PRE_GATE_CAP_USD = 40.0
+REINIT_CONCEPTS = ("door", "wheel")  # one box-prompt re-init allowance each
 
 
 def spend_cap(out_dir="results") -> float:
@@ -25,12 +28,44 @@ def spend_cap(out_dir="results") -> float:
     return ABLATION_CAP_USD if passed else PRE_GATE_CAP_USD
 
 
-def estimate_usd(video, arms, runs) -> float:
-    """Upper-ish bound: every SAM concept on the 10 fps copy, the audio, and one default Wonder call per arm per run."""
+def estimate_items(frames, duration_s, arms, runs) -> dict[str, float]:
+    """Itemised upper bound in USD. frames = frames of the 10 fps SAM copy; every SAM request is billed at least 50 frames.
+
+    SAM: each privacy and panel concept once, plus one re-init allowance per REINIT_CONCEPTS entry. Voice: the whole clip.
+    Wonder: whole_video is $0.16 per started 2 minutes per run; each frame arm is one $0.05 request per panel per run.
+    """
+    sam = sam_video_cost_usd(frames)
+    items = {f"sam privacy: {len(CONCEPTS)} requests x {frames} frames": len(CONCEPTS) * sam,
+             f"sam panels: {len(se.CAR_CONCEPTS)} requests x {frames} frames": len(se.CAR_CONCEPTS) * sam,
+             f"sam re-init allowance: {len(REINIT_CONCEPTS)} requests x {frames} frames": len(REINIT_CONCEPTS) * sam,
+             f"voice: {duration_s:g} s": duration_s / 3600 * VOICE_USD_PER_HOUR}
+    for arm in arms:
+        if arm == "whole_video":
+            blocks = max(1, math.ceil(duration_s / 120))
+            items[f"wonder {arm}: {runs} runs x {blocks} x 2 min"] = runs * blocks * WONDER_VIDEO_USD_PER_2MIN
+        else:
+            items[f"wonder {arm}: {runs} runs x {len(PANELS)} panels"] = runs * len(PANELS) * WONDER_IMAGE_REQUEST_USD
+    return items
+
+
+def video_size(video):
+    """(frames of the 10 fps SAM copy, duration in s) of video.mp4."""
     fps, _, n = se.probe(se.sam_input(video))
-    frames = round(n / fps * se.SAM_FPS) if fps else n
-    sam = (len(CONCEPTS) + len(se.CAR_CONCEPTS)) * sam_video_cost_usd(frames)
-    return sam + (n / fps if fps else 0) / 3600 * VOICE_USD_PER_HOUR + len(arms) * runs * DEFAULT_ESTIMATE_USD
+    return (round(n / fps * se.SAM_FPS) if fps else n), (n / fps if fps else 0.0)
+
+
+def estimate_usd(video, arms, runs) -> float:
+    return sum(estimate_items(*video_size(video), arms, runs).values())
+
+
+def dry_run(run_dir, arms, runs, spend_path=SPEND_PATH, out_dir="results") -> str:
+    """The itemised estimate against current spend and cap. Makes no API call and builds no client."""
+    items = estimate_items(*video_size(Path(run_dir) / "video.mp4"), arms, runs)
+    spent, cap, total = SpendLog(spend_path).total(), spend_cap(out_dir), sum(items.values())
+    lines = [f"  {k}: ${v:.2f}" for k, v in items.items()]
+    lines += [f"estimate total: ${total:.2f} (upper bound)", f"spent so far: ${spent:.2f}", f"cap: ${cap:.0f}",
+              "OK" if spent + total <= cap else f"WOULD EXCEED the cap by ${spent + total - cap:.2f}; run_car would refuse"]
+    return "\n".join(lines)
 
 
 def run_car(run_dir, *, client, http, arms=ARMS, runs=3, spend_path=SPEND_PATH, out_dir="results"):
@@ -88,9 +123,13 @@ def main(argv=None):
     ap.add_argument("run_dir")
     ap.add_argument("--arms", nargs="+", choices=ARMS, default=ARMS)
     ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--dry-run", action="store_true", help="print the itemised cost estimate and current spend, then exit (no API call)")
     a = ap.parse_args(argv)
     if a.runs < 1:
         ap.error("--runs must be >= 1")
+    if a.dry_run:
+        print(dry_run(a.run_dir, a.arms, a.runs, spend_path=SPEND_PATH))
+        return
     import httpx
     from bw.config import client
     with httpx.Client(timeout=120) as http:
