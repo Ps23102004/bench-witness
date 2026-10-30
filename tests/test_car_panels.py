@@ -65,11 +65,11 @@ def test_track_panels_one_request_per_concept_and_cached(tmp_path, monkeypatch):
     monkeypatch.setattr(se, "sam_input", lambda v: v)
     log = SpendLog(tmp_path / "s.jsonl")
     tracks = track_panels(fake, make_video(tmp_path), spend=log)
-    assert set(tracks) == set(PANELS) and calls == list(se.CAR_CONCEPTS)
+    assert set(tracks) == set(PANELS) and sorted(calls) == sorted(se.CAR_CONCEPTS)  # concurrent: completion order is free
     assert not any("-left" in c or "-right" in c for c in calls)  # no spatial phrases to SAM
     assert (tmp_path / "sam" / "hood.txt").exists() and fake.deleted == ["file-sam"]
     lines = (tmp_path / "s.jsonl").read_text().splitlines()
-    assert len(lines) == len(se.CAR_CONCEPTS) and "video.mp4 hood" in lines[1]
+    assert len(lines) == len(se.CAR_CONCEPTS) and any("video.mp4 hood" in l for l in lines)
     assert len(tracks["hood"]) == 3 and tracks["roof"] == {}
     track_panels(fake, make_video(tmp_path), spend=log)
     assert len(calls) == len(se.CAR_CONCEPTS)  # second run served from cache

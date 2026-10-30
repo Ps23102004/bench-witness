@@ -7,7 +7,6 @@ from pathlib import Path
 from meta_sam_parser import FramePrompt, PromptBox, PromptObject, build_object_prompt
 
 from bw import sam_events as se
-from bw.pricing import sam_video_cost_usd
 from bw.spend import SPEND_PATH, SpendLog
 
 PASS_GAP_S = 2.0  # no panel box for longer than this ends a walkaround pass
@@ -57,8 +56,9 @@ def _passes(frames, fps):
     return out
 
 
-def track_panels(client, video_path, *, spend) -> dict[str, dict[int, "se.Box"]]:
-    """One cached SAM concept request per generic noun (se.CAR_CONCEPTS); raw text saved to <run>/sam/<concept>.txt.
+def track_panels(client, video_path, *, spend, max_workers=6) -> dict[str, dict[int, "se.Box"]]:
+    """One cached SAM concept request per generic noun (se.CAR_CONCEPTS), run max_workers at a time on one uploaded file;
+    raw text saved to <run>/sam/<concept>.txt.
 
     Then, per pass (see _passes over all panels), a panel seen in an earlier pass but absent from a later one gets one
     box-prompt request (last known box, forward propagation); raw text in <run>/sam/reinit-<panel>-<pass>.txt.
@@ -68,24 +68,17 @@ def track_panels(client, video_path, *, spend) -> dict[str, dict[int, "se.Box"]]
     sam_dir = source.parent / "sam"
     sam_dir.mkdir(exist_ok=True)
     fps, probed, nframes = se.probe(video)
-    st = {"file_id": None}
+    sam_file = se.SamFile(client, video)
     out = {}
 
-    def request(prompt, note, **kw):
-        info = {}
-        try:
-            return se.segment_video(client, video, prompt, file_id=st["file_id"], info=info, spend=spend,
-                                    est_usd=sam_video_cost_usd(nframes), **kw)
-        finally:
-            st["file_id"] = info.get("file_id", st["file_id"])
-            if info.get("sent"):
-                frames = info.get("frames") or nframes
-                spend.record(se.MODEL, {"video_frames_processed": frames}, sam_video_cost_usd(frames), f"{video} {note}")
+    def request(jobs):
+        return se.segment_many(client, video, jobs, sam_file=sam_file, nframes=nframes, spend=spend, max_workers=max_workers)
 
     try:
+        concepts = list(se.CAR_CONCEPTS.items())
+        raws = request([(c, f"{video} {c}", None) for c, _ in concepts])  # raises after the others finish; nothing is written
         size = None
-        for concept, names in se.CAR_CONCEPTS.items():
-            raw = request(concept, concept)
+        for (concept, names), raw in zip(concepts, raws):
             (sam_dir / f"{concept}.txt").write_text(raw)
             size = size or frame_size_from_wire(raw)
             out.update(_name_by_order(se.tracks_from_result(raw, fps), names))
@@ -99,14 +92,13 @@ def track_panels(client, video_path, *, spend) -> dict[str, dict[int, "se.Box"]]
                 last = t[max(before)]
                 box = PromptBox(int(last.left), int(last.top), int(last.right), int(last.bottom))
                 prompt = build_object_prompt(size=size or probed, objects=[PromptObject(1, [FramePrompt(frame=p0, box=box)])])
-                raw = request(prompt, f"{panel} reinit", metadata={"propagation_direction": "forward"})
+                (raw,) = request([(prompt, f"{video} {panel} reinit", {"propagation_direction": "forward"})])
                 (sam_dir / f"reinit-{panel}-{i}.txt").write_text(raw)
                 for b in sum(se.tracks_from_result(raw, fps).values(), []):
                     if p0 <= b.frame < end:
                         t.setdefault(b.frame, b)
     finally:
-        if st["file_id"] is not None:
-            client.files.delete(st["file_id"])
+        sam_file.delete()
     return out
 
 

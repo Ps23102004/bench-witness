@@ -4,6 +4,8 @@ import json
 import re
 import statistics
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -55,7 +57,7 @@ def segment_video(client, video_path, concept, *, file_id=None, info=None, spend
     def call():
         if spend is not None:
             spend.check(est_usd)
-        fid = file_id
+        fid = file_id() if callable(file_id) else file_id  # SamFile.get: one upload shared by concurrent requests
         if fid is None:
             with open(video_path, "rb") as f:
                 fid = client.files.create(file=f, purpose="user_data").id
@@ -83,6 +85,49 @@ def segment_video(client, video_path, concept, *, file_id=None, info=None, spend
         return "".join(out)
 
     return cached(key, call)
+
+
+class SamFile:
+    """One uploaded video shared by concurrent requests. Uploads on first use, so a fully cached run sends nothing."""
+
+    def __init__(self, client, path):
+        self.client, self.path, self.id, self._lock = client, path, None, threading.Lock()
+
+    def get(self):
+        with self._lock:
+            if self.id is None:
+                with open(self.path, "rb") as f:
+                    self.id = self.client.files.create(file=f, purpose="user_data").id
+            return self.id
+
+    def delete(self):
+        if self.id is not None:
+            self.client.files.delete(self.id)
+
+
+def segment_many(client, video_path, jobs, *, sam_file, nframes, spend, max_workers=6) -> list[str]:
+    """Raw text per job, in job order. jobs = [(concept, spend_note, metadata | None)].
+
+    Requests run in a thread pool and share sam_file's upload. Each does spend.check before and spend.record after,
+    exactly as the serial loop did. If any raises, the rest finish (and stay cached), then the first error in job order
+    is raised; a failed stream is never cached.
+    """
+    def one(job):
+        concept, note, metadata = job
+        info = {}
+        try:
+            return segment_video(client, video_path, concept, file_id=sam_file.get, info=info, spend=spend,
+                                 est_usd=sam_video_cost_usd(nframes), metadata=metadata)
+        finally:
+            if info.get("sent"):  # a real request went out, even if the stream then failed
+                frames = info.get("frames") or nframes
+                spend.record(MODEL, {"video_frames_processed": frames}, sam_video_cost_usd(frames), note)
+
+    if not jobs:
+        return []
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(jobs)))) as pool:
+        futures = [pool.submit(one, j) for j in jobs]
+    return [f.result() for f in futures]  # leaving the with-block waited for all; result() raises the first failure in order
 
 
 def tracks_from_result(result, fps) -> dict[int, list[Box]]:

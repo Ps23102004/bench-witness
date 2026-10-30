@@ -7,7 +7,6 @@ from PIL import Image, ImageDraw
 
 from bw import sam_events as se
 from bw.car_panels import _area, frame_size_from_wire
-from bw.pricing import sam_video_cost_usd
 from bw.spend import SpendLog
 
 CONCEPTS = ("license plate", "vin plate", "person", "car")
@@ -51,8 +50,8 @@ def _hold(frames, hold=HOLD):
     return out
 
 
-def mask_video(client, video_path, out_path, *, concepts=CONCEPTS, spend=None) -> Path:
-    """SAM the 10 fps copy for each concept, then black out boxes on the 30 fps frames; no audio in the output."""
+def mask_video(client, video_path, out_path, *, concepts=CONCEPTS, spend=None, max_workers=6) -> Path:
+    """SAM the 10 fps copy for each concept (max_workers at a time, one upload), then black out boxes on the 30 fps frames; no audio in the output."""
     if Path(video_path).name.endswith(".masked.mp4"):
         raise ValueError(f"{video_path}: already masked; pass the original video")
     spend = spend or SpendLog()
@@ -61,23 +60,16 @@ def mask_video(client, video_path, out_path, *, concepts=CONCEPTS, spend=None) -
         raise ValueError(f"{video_path}: unknown frame rate ({fps}); refusing to mask")
     sam_video = se.sam_input(video_path)
     sfps, (sw, sh), nframes = se.probe(sam_video)  # displayed size, rotation applied
-    boxes, wire, file_id = {}, None, None
+    sam_file = se.SamFile(client, sam_video)
     try:
-        for concept in concepts:
-            info = {}
-            try:
-                raw = se.segment_video(client, sam_video, concept, file_id=file_id, info=info, spend=spend,
-                                       est_usd=sam_video_cost_usd(nframes))
-            finally:
-                file_id = info.get("file_id", file_id)
-                if info.get("sent"):
-                    frames = info.get("frames") or nframes
-                    spend.record(se.MODEL, {"video_frames_processed": frames}, sam_video_cost_usd(frames), f"privacy {sam_video} {concept}")
-            boxes[concept] = _per_frame(se.tracks_from_result(raw, sfps))
-            wire = wire or frame_size_from_wire(raw)
+        raws = se.segment_many(client, sam_video, [(c, f"privacy {sam_video} {c}", None) for c in concepts],
+                               sam_file=sam_file, nframes=nframes, spend=spend, max_workers=max_workers)
     finally:
-        if file_id is not None:
-            client.files.delete(file_id)
+        sam_file.delete()
+    boxes, wire = {}, None
+    for concept, raw in zip(concepts, raws):
+        boxes[concept] = _per_frame(se.tracks_from_result(raw, sfps))
+        wire = wire or frame_size_from_wire(raw)
     if (sw < sh) != (w < h):  # ffmpeg autorotates; ffprobe reports the coded size
         w, h = h, w
     wire = wire or (sw, sh)
