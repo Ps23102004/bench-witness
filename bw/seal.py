@@ -47,14 +47,20 @@ def check_seal(protocol_path: Path, out_path: Path) -> None:
         raise SealError(f"{protocol_path.name} sealed while {e}") from e
 
 
-if __name__ == "__main__":
-    from bw.config import PROTOCOL_PATH, SEAL_PATH
-    ap = argparse.ArgumentParser(description="Seal the filled protocol: write its sha256 to docs/protocol.sha256.")
-    ap.add_argument("protocol", nargs="?", default=str(PROTOCOL_PATH), help="must be the protocol file (default)")
-    a = ap.parse_args()
-    if Path(a.protocol).resolve() != PROTOCOL_PATH.resolve():
-        ap.error(f"only {PROTOCOL_PATH} can be sealed; the guard hashes that file")
+def main(argv=None):
+    from bw.config import PROTOCOLS, active_protocol
+    ap = argparse.ArgumentParser(description="Seal the filled protocol: write its sha256 next to it (docs/protocol.sha256 or docs/phys-protocol.sha256).")
+    ap.add_argument("protocol_file", nargs="?", help="must be the selected protocol file (default)")
+    ap.add_argument("--protocol", choices=PROTOCOLS, default="car", help="which protocol to seal (default car)")
+    a = ap.parse_args(argv)
+    protocol_path, seal_path = active_protocol(a.protocol)
+    if a.protocol_file and Path(a.protocol_file).resolve() != protocol_path.resolve():
+        ap.error(f"only {protocol_path} can be sealed with --protocol {a.protocol}; the guard hashes that file")
     try:
-        print(seal(PROTOCOL_PATH, SEAL_PATH))
+        print(seal(protocol_path, seal_path))
     except ValueError as e:
         raise SystemExit(str(e))
+
+
+if __name__ == "__main__":
+    main()

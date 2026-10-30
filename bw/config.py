@@ -8,6 +8,19 @@ KEYCHAIN_SERVICE = "meta-model-api"
 REPO = Path(__file__).resolve().parent.parent
 PROTOCOL_PATH = REPO / "docs" / "walkaround-witness-protocol-v1.md"
 SEAL_PATH = REPO / "docs" / "protocol.sha256"
+PHYS_PROTOCOL_PATH = REPO / "docs" / "phys-protocol-v1.md"
+PHYS_SEAL_PATH = REPO / "docs" / "phys-protocol.sha256"
+PROTOCOLS = ("car", "phys")
+
+
+def active_protocol(name: str | None = None) -> tuple[Path, Path]:
+    """(protocol_path, seal_path) for `name` or $BW_PROTOCOL (default car). Read at call time."""
+    name = name or os.environ.get("BW_PROTOCOL") or "car"
+    if name == "car":
+        return PROTOCOL_PATH, SEAL_PATH
+    if name == "phys":
+        return PHYS_PROTOCOL_PATH, PHYS_SEAL_PATH
+    raise SystemExit(f"unknown BW_PROTOCOL {name!r}: allowed values are {', '.join(PROTOCOLS)}")
 
 
 def require_seal() -> None:
@@ -15,7 +28,7 @@ def require_seal() -> None:
     if os.environ.get("BW_UNSEALED") == "1":
         return
     from bw.seal import check_seal
-    check_seal(PROTOCOL_PATH, SEAL_PATH)
+    check_seal(*active_protocol())
 
 
 def api_key() -> str:

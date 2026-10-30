@@ -4,6 +4,7 @@ uv run python -m bw.phys.run runs/p01/video.mp4 --target "red ball" --reference 
 """
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +29,7 @@ class _LazyClient:
 
 
 def main(argv=None):
+    os.environ.setdefault("BW_PROTOCOL", "phys")
     ap = argparse.ArgumentParser(description="Measure a physical constant from a phone video of a moving object.")
     ap.add_argument("video")
     ap.add_argument("--target", required=True, help="SAM concept for the moving object, e.g. 'red ball'")

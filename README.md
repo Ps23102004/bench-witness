@@ -109,6 +109,16 @@ Put `video.mp4` (and `truth.yaml`) in each run dir first. A one-car `run_car` ga
 
 `BW_UNSEALED=1` bypasses the check. It is for tests and `scripts/price_probe.py` only; never set it for real runs.
 
+## Sealing for the physics project
+
+The physics project has its own protocol and seal, so sealing it never touches the car files.
+
+1. Fill every `<<FILL>>` in `docs/phys-protocol-v1.md`.
+2. Run `uv run python -m bw.seal --protocol phys`. It refuses if any `<<FILL>>` remains and writes `docs/phys-protocol.sha256`.
+3. `python -m bw.phys.run` sets `BW_PROTOCOL=phys` itself (via `setdefault`), so its client checks the physics seal. Any other entry point can select it with `BW_PROTOCOL=phys`. An unknown value is an error; allowed: `car` (default), `phys`.
+
+`BW_UNSEALED=1` still bypasses the check, for tests only.
+
 ## Privacy and consent
 
 - Every car owner signs a release before their car is filmed (listed in the protocol).
