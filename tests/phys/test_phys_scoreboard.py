@@ -330,3 +330,55 @@ def test_cli_writes_both_files(env, capsys):
     md = (env.runs / "phys-scoreboard.md").read_text()
     assert j["claims"]["A"]["passes"] == 4 and j["git"]["commit"]
     assert j["headline"] in md and "g_ref" in md and j["headline"] in capsys.readouterr().out
+
+
+# ---- exploratory: glasses clips G1, G2 -------------------------------------------------------------------------------
+
+def with_glasses(tape=0.5):
+    rows = "\n".join(f"| {cid} | glasses | {tape} | | 30 | | | | | | exploratory |" for cid in ("G1", "G2"))
+    return data_md().replace("exploratory |\n\nRe-takes", f"exploratory |\n{rows}\n\nRe-takes")
+
+
+def glasses_doc(e, mode="glasses-stabilized", found=96.5, zoom=4.2, **kw):
+    L = 0.5 + R
+    doc = fit_doc(G_REF * (1 + e), L=L, T=predict_pendulum_period(L, G_REF * (1 + e)), A=0.02, se=0.05, **kw)
+    doc["context"]["capture"] = {"mode": mode, "stabilized": mode != "tripod", "card_frames_found_pct": found, "max_card_scale_change_pct": zoom}
+    return doc
+
+
+def test_glasses_rows_report_error_se_and_capture_next_to_tripod_errors(env):
+    for cid, e in (("P1", 0.004), ("P2", -0.01), ("P3", 0.002), ("P4", 0.008)):
+        put(env.runs, cid, good(cid, e=e))
+    put(env.runs, "G1", glasses_doc(0.02))
+    put(env.runs, "G2", glasses_doc(-0.07, found=88.0, zoom=9.1))
+    b = env(with_glasses())
+    gl = {r["id"]: r for r in b["exploratory"]["glasses"]["clips"]}
+    assert set(gl) == {"G1", "G2"}
+    assert gl["G1"]["g"] == pytest.approx(G_REF * 1.02) and gl["G1"]["e"] == pytest.approx(0.02)
+    assert gl["G1"]["e_se"] == pytest.approx(math.hypot(0.05, G_REF * 1.02 * sb.SIGMA_L_M / (0.5 + R)) / G_REF)
+    assert gl["G2"]["e"] == pytest.approx(-0.07) and gl["G2"]["capture"]["card_frames_found_pct"] == 88.0
+    assert "status" not in gl["G2"] and "pass" not in json.dumps(gl).lower()  # no verdict on exploratory clips
+    tri = {r["id"]: r["e"] for r in b["exploratory"]["glasses"]["tripod"]}
+    assert tri == pytest.approx({"P1": 0.004, "P2": -0.01, "P3": 0.002, "P4": 0.008})
+    md = sb.render_md(b)
+    sect = md.split("### Glasses")[1].split("### ")[0]
+    assert "larger error is expected; a failure is reported" in sect.lower()
+    assert "G1" in sect and "G2" in sect and "+2.00%" in sect and "-7.00%" in sect and "88.0" in sect and "P4" in sect
+    # the glasses clips are not claim clips
+    assert b["claims"]["A"]["n"] == 4 and clip(b, "G1")["status"] == "listed (no claim)"
+
+
+def test_glasses_failed_or_missing_run_is_reported_not_hidden(env):
+    put(env.runs, "G1", glasses_doc(0.5, length_m=0.9))  # run used the wrong length
+    b = env(with_glasses())
+    gl = {r["id"]: r for r in b["exploratory"]["glasses"]["clips"]}
+    assert gl["G1"]["reasons"] and "length" in gl["G1"]["reasons"][0]
+    assert gl["G2"]["g"] is None and gl["G2"]["reasons"] == ["fits.json missing (the run failed or was not made)"]
+    md = sb.render_md(b)
+    assert "fits.json missing" in md
+
+
+def test_glasses_section_when_no_g_rows(env):
+    b = env()
+    assert b["exploratory"]["glasses"]["clips"] == []
+    assert "No glasses clips (G1, G2)" in sb.render_md(b)

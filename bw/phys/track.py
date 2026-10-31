@@ -51,7 +51,7 @@ def track_object(client, video_path, target_phrase, *, reference_phrase=None, sp
     """Track the target (and optional reference) with SAM on the 10 fps copy of the video.
 
     One concept per request, one shared upload, cached by segment_video. Returns a JSON-able dict:
-    t_s, cx, cy, w, h (pixels of the SAM frame), n, fps, frame_size, and reference {phrase, width_px} or None."""
+    t_s, cx, cy, w, h (pixels of the SAM frame), n, fps, frame_size, and reference {phrase, width_px, t_s, cx, cy, h} (the card box on every frame it was found) or None."""
     video = sam_input(video_path)
     fps, size, nframes = probe(video)
     state = {}
@@ -69,7 +69,10 @@ def track_object(client, video_path, target_phrase, *, reference_phrase=None, sp
         size = (int(m[1]), int(m[2]))  # displayed size beats ffprobe's coded size for rotated clips
     ref = None
     if raw_r is not None:
-        ref = {"phrase": reference_phrase, "width_px": [b.right - b.left for b in _longest(raw_r, fps, reference_phrase)]}
+        boxes = _longest(raw_r, fps, reference_phrase)  # raw, unfilled: dropouts must stay visible to --stabilize-card
+        ref = {"phrase": reference_phrase, "width_px": [b.right - b.left for b in boxes], "t_s": [b.frame / fps for b in boxes],
+               "cx": [(b.left + b.right) / 2 for b in boxes], "cy": [(b.top + b.bottom) / 2 for b in boxes],
+               "h": [b.bottom - b.top for b in boxes]}
     return {"target_phrase": target_phrase, "fps": fps, "frame_size": list(size), "n": len(frames),
             "t_s": (frames / fps).tolist(), "cx": cx.tolist(), "cy": cy.tolist(), "w": w.tolist(), "h": h.tolist(),
             "reference": ref}

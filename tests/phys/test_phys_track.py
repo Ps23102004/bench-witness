@@ -60,6 +60,9 @@ def test_track_object_target_and_reference(env):
     assert tr["cx"][0] == pytest.approx(100 + 0.0, abs=1.0) and tr["cx"][10] == pytest.approx(150, abs=1.0)
     assert np.median(tr["reference"]["width_px"]) == pytest.approx(215, abs=1)
     assert tr["target_phrase"] == "red ball" and tr["reference"]["phrase"] == "credit card"
+    ref = tr["reference"]  # the per-frame card box, for --stabilize-card
+    assert len(ref["t_s"]) == len(ref["cx"]) == len(ref["cy"]) == len(ref["h"]) == len(ref["width_px"]) == 60
+    assert ref["t_s"][3] == pytest.approx(0.3) and ref["cx"][0] == pytest.approx(900, abs=1) and ref["cy"][0] == pytest.approx(600, abs=1)
     assert c.uploads == 1 and c.deleted == ["file-1"]  # one upload shared by both concepts, then deleted
     assert len(spend.path.read_text().splitlines()) == 2
 

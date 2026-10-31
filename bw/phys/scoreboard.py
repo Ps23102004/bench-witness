@@ -218,6 +218,21 @@ def _model_choice(runs):
     return out
 
 
+def _glasses(clips, site, runs, g0, by_id):
+    """G clips (head-worn camera, run with --stabilize-card): g and error against g_ref, with the capture block. No verdict;
+    a missing fits.json or a failed run check is listed as a reason, not dropped."""
+    out = []
+    for c in clips:
+        r = _pendulum(c, site, runs, g0)
+        reasons = ["fits.json missing (the run failed or was not made)" if x == "fits.json missing" else x for x in r["reasons"]]
+        if r["status"] == "no data":
+            reasons = ["no length in the data row"]
+        cap = ((_load(runs, c["id"]) or {}).get("context") or {}).get("capture")
+        out.append({"id": c["id"], "system": c["system"], **{k: r.get(k) for k in ("L_m", "g", "g_se_comb", "e", "e_se", "A_over_L", "swings")},
+                    "capture": cap, "reasons": reasons})
+    return {"clips": out, "tripod": [{"id": i, "e": by_id[i].get("e"), "e_se": by_id[i].get("e_se")} for i in A_IDS if i in by_id and by_id[i].get("e") is not None]}
+
+
 def _scale(runs, ids):
     out = []
     for cid in ids:
@@ -298,6 +313,7 @@ def build(data_path, runs, spend_path=SPEND_PATH, *, git=None, protocol=None):
             "deviation": deviation, "site": {**{k: data[k] for k in ("latitude", "elevation", "diameter_mm")}, "g_ref": g0},
             "clips": clips, "claims": {"A": A, "D": D}, "headline": headline(A, D),
             "exploratory": {"model_choice": _model_choice(runs), "scale": _scale(runs, [i for i in ids if i[0] in "PF" and not by_id[i]["status"] == "PILOT"]),
+                            "glasses": _glasses([c for c in data["clips"] if c["id"].startswith("G")], data, runs, g0, by_id),
                             "cost": _cost(spend_path, ids)}}
 
 
@@ -347,6 +363,19 @@ def render_md(b):
         L += [f"| {r['id']} | {r['model']} | {r['g_card']:.4f} | {r['g_nocard']:.4f} | {_pct(r['diff'])}{' BUG: a tape-length pendulum g must not depend on scale' if r['bug'] else ''} |" for r in ex["scale"]]
     else:
         L.append("No `runs/<id>/nocard/fits.json` yet.")
+    gl = ex["glasses"]
+    L += ["", "### Glasses clips G1, G2 (head-worn camera, card-anchored stabilisation)", "",
+          "Larger error is expected; a failure is reported. No pass or fail. Roll and rolling shutter are not removed.", ""]
+    if gl["clips"]:
+        L += ["| clip | mode | g (m/s^2) | e vs g_ref | SE(e) | card found % | max card scale change % | reasons |", "|---|---|---|---|---|---|---|---|"]
+        for r in gl["clips"]:
+            cap = r["capture"] or {}
+            L.append(f"| {r['id']} | {cap.get('mode', '-')} | {_f(r['g'])} | {'-' if r['e'] is None else _pct(r['e'])} | "
+                     f"{'-' if r['e_se'] is None else _pct(r['e_se'], False)} | {_f(cap.get('card_frames_found_pct'), '.1f')} | "
+                     f"{_f(cap.get('max_card_scale_change_pct'), '.1f')} | {'; '.join(r['reasons'])} |")
+        L += ["", "Tripod P clips for comparison: " + (", ".join(f"{r['id']} {_pct(r['e'])}" for r in gl["tripod"]) or "none yet") + "."]
+    else:
+        L.append("No glasses clips (G1, G2) in the data file.")
     c = ex["cost"]
     L += ["", "### Cost", "", "| clip | USD | calls | SAM frames | input tokens | cached tokens |", "|---|---|---|---|---|---|"]
     L += [f"| {k} | {v['usd']:.4f} | {v['calls']} | {v['frames']} | {v['input_tokens']} | {v['cached_tokens']} |" for k, v in sorted(c["clips"].items())]

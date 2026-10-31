@@ -44,6 +44,15 @@ git add spend.jsonl cache/*.txt runs/$ID/sam-input*.mp4 runs/$ID/*/fits.json run
 ## Claim D (P5) order
 9. Cut the P5 string, fill its length in the data file, run `uv run python -m bw.phys.scoreboard`. With P1 and P4 done, `runs/phys-scoreboard.md` shows `g_hat` and `T_pred` for P5 (UNVERIFIABLE until it is committed). Type `T_pred` into P5's note (`T_pred (s) committed first: 1.5608`), commit the data file, and only then film P5 and run it as in step 6.
 
+## Glasses clips G1 and G2 (exploratory, Ray-Ban Meta; capture notes in `docs/capture-meta-glasses.md`)
+Keep the original with its audio as `raw/$ID.mp4` (the voice notebook reads it); strip only the run copy, then run with card-anchored stabilisation. Fill the data-file row first (G1: head still, G2: head moving), as for any clip.
+```bash
+ID=G1   # then G2
+mkdir -p runs/$ID && ffmpeg -i raw/$ID.mp4 -ss START -to END -an -map_metadata -1 runs/$ID/video.mp4
+uv run python -m bw.phys.run runs/$ID/video.mp4 --target "orange ball" --reference "credit card" --length-m L --no-wonder --stabilize-card --cap-usd 40 --out-dir runs/$ID/measure
+```
+`--stabilize-card` refuses a clip whose card is found in under 70% of frames. The scoreboard lists G1 and G2 in EXPLORATORY with g, its error, SE and the capture fields; no pass or fail.
+
 ## Read the scoreboard
 ```bash
 uv run python -m bw.phys.scoreboard
