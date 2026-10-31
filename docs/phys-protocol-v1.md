@@ -23,6 +23,8 @@ Headline rules: 4 of 4 and D pass: "g recovered within 3% on 4 clips; held-out p
 - Model choice: Wonder blind vs the lowest-AIC baseline on P2 and P3 (both true pendulums): what each chose, whether they agree. This cannot show that Wonder adds a capability on easy cases, and the report says so.
 - Does the scale card matter: re-run the pendulum clips with the ball itself as the scale reference. Pendulum g with a tape length does not depend on scale; any difference is reported as a bug.
 - Drops are not part of this test: SAM runs on a 10 fps copy, which gives too few samples for a 0.6 s fall. A drop clip is shown in the demo only if the pipeline later supports a capture-rate copy, and then as a demo, not a result.
+- Glasses-worn capture (Ray-Ban Meta): G1, the 0.5 m pendulum filmed with the glasses on a stand or worn with the head held still; G2, filmed worn with natural small head motion. Both are run with card-anchored stabilisation (`--stabilize-card`: each frame is measured relative to the card's position and size, which removes camera translation and zoom but not roll). Report g and its error against g_ref for G1 and G2 next to the tripod clips. Larger error is expected and the report says so; a failure is reported, never hidden.
+- Voice notebook: the spoken measurements on the glasses audio (string length, ball diameter, mass) are transcribed with Muse Voice Transcribe and extracted into numbers, then compared with the tape values typed in the data file. Report the agreement per field. The data file always holds the tape values; speech is never used as ground truth.
 - Cost per clip from `spend.jsonl`, and any cached tokens the API reports.
 These are labelled EXPLORATORY wherever they appear.
 

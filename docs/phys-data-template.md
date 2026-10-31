@@ -12,5 +12,7 @@ Commit each row BEFORE running that clip.
 | P3 | pendulum ~0.75 | <<FILL>> | | | | | | | | |
 | P4 | pendulum ~1.00 | <<FILL>> | | | | | | | | |
 | P5 | held-out ~0.60 | <<FILL>> | | | | | | | | T_pred (s) committed first: <<FILL>> |
+| G1 | glasses, head still, ~0.50 | <<FILL>> | | | | | | | | exploratory |
+| G2 | glasses, head moving, ~0.50 | <<FILL>> | | | | | | | | exploratory |
 
 Re-takes (reason, logged before the original is run): <<FILL or none>>
