@@ -225,3 +225,24 @@ def test_shuffled_frames_deterministic_one_request_no_times(tmp_path, monkeypatc
         assert len(fake.requests) == 1 and fake.labels[0] == [f"image {k}" for k in range(1, 13)] and len(out["findings"]) == 8
         orders.append(frames)
     assert orders[0] == orders[1] and orders[0] != sorted(orders[0]) and sorted(orders[0])[0] == 0 and sorted(orders[0])[-1] == 119
+
+
+def test_zones_request_keeps_conflicting_findings(tmp_path, monkeypatch):
+    fake = ZoneWonder(answer=("left wrist", "left wrist")); monkeypatch.chdir(tmp_path); _contact(tmp_path, range(20, 30))
+    orig = fake._respond
+    def two(**kw):  # clean then contaminated for one zone
+        r = json.loads(orig(**kw).output_text); r["findings"][0]["condition"] = "clean"
+        return SimpleNamespace(output_text=json.dumps(r), usage=USAGE)
+    fake.responses = SimpleNamespace(create=two)
+    out = judge_car(fake, make_video(tmp_path), arm="contact_crops", spend=SpendLog(tmp_path / "s.jsonl"), run_dir=tmp_path, pack=_doff())
+    lw = [f["condition"] for f in out["findings"] if f["panel"] == "left wrist"]
+    assert lw == ["clean", "contaminated"] and len(out["findings"]) == 9
+    from bw.zone_gate import predicted
+    assert predicted(out["findings"])["left wrist"] == "unverifiable"
+
+
+def test_glow_uniform_frames_one_request_with_times(tmp_path, monkeypatch):
+    fake = ZoneWonder(); monkeypatch.chdir(tmp_path)
+    out = judge_car(fake, make_video(tmp_path), arm="uniform_frames", panels=PANELS_FIXTURE, spend=SpendLog(tmp_path / "s.jsonl"), run_dir=tmp_path, pack=_doff())
+    assert len(fake.requests) == 1 and fake.labels[0][0] == "frame 0 t=0.00s" and fake.labels[0][-1] == "frame 119 t=11.90s"
+    assert {f["panel"] for f in out["findings"]} == set(_doff().areas)

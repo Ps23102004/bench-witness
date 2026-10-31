@@ -38,3 +38,15 @@ def test_refuses_after_uv_photo(repo):
     (rd / "uv_back.jpg").write_bytes(b"x")
     with pytest.raises(SystemExit):
         predict(rd)
+
+
+def test_seal_secondary_commits_new_findings_only(repo):
+    from bw.predict import seal_secondary
+    root, rd = repo
+    p = predict(rd)
+    assert seal_secondary(rd) is None  # nothing new since the seal
+    (rd / "findings.whole_video.json").write_text(json.dumps({"findings": []}))
+    s = seal_secondary(rd)
+    log = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True).stdout.strip()
+    assert log("log", "-1", "--format=%s", s) == "predict: D01 secondary" and log("rev-parse", f"{s}~1") == p["sealed_commit"]
+    assert log("show", "--name-only", "--format=", s) == "runs/D01/findings.whole_video.json"

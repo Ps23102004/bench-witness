@@ -180,11 +180,10 @@ def _zones_request(client, spend, model, effort, arm, video_path, vhash, frames,
 
     parts = dict(frames=list(frames), labels=labels, run=run, prompt=pack.instructions, frame_size=frame_size, expand=EXPAND, quality=JPEG_QUALITY,
                  boxes=[b[2:6] if b else None for b in boxes], seed=seed)
-    got = {}
-    for f in _ask(client, spend, model, effort, arm, video_path, vhash, parts, content, pack):
-        got.setdefault(f["panel"], f)
-    return [got.get(a) or {"panel": a, "condition": "unverifiable", "confidence": 0, "t_s": None, "evidence": "no finding returned"}
-            for a in pack.areas]
+    found = _ask(client, spend, model, effort, arm, video_path, vhash, parts, content, pack)  # all kept: zone_gate.predicted resolves conflicts
+    seen = {f["panel"] for f in found}
+    return found + [{"panel": a, "condition": "unverifiable", "confidence": 0, "t_s": None, "evidence": "no finding returned"}
+                    for a in pack.areas if a not in seen]
 
 
 def judge_car(client, video_path, *, arm, panels=None, claims=None, frames_per_panel=12, model="muse-wonder-1.0",
@@ -216,14 +215,16 @@ def judge_car(client, video_path, *, arm, panels=None, claims=None, frames_per_p
         else:
             findings = [{"panel": a, "condition": "unverifiable", "confidence": 0, "t_s": None, "evidence": "no glove-skin contact window found"}
                         for a in pack.areas]
-    elif arm == "shuffled_frames":
+    elif arm == "shuffled_frames" or (arm == "uniform_frames" and pack.track_concepts):  # glow: one request; car uniform stays per panel
         rows, fps, size, _ = _load(panels, claims, out_dir)
         total = _sam_frames(video_path, fps) or max((r[0] for rs in rows.values() for r in rs), default=0) + 1
-        fr = _spread(list(range(total)), frames_per_panel)
-        seed = int(vhash[:8], 16)  # fixed per video: same order every run
-        random.Random(seed).shuffle(fr)
-        findings = _zones_request(client, spend, model, effort, arm, video_path, vhash, fr, [f"image {k}" for k in range(1, len(fr) + 1)],
-                                  fps, size, [None] * len(fr), run, pack, seed)
+        fr, seed = _spread(list(range(total)), frames_per_panel), None
+        labels = [f"frame {f} t={f / fps:.2f}s" for f in fr]
+        if arm == "shuffled_frames":
+            seed = int(vhash[:8], 16)  # fixed per video: same order every run
+            random.Random(seed).shuffle(fr)
+            labels = [f"image {k}" for k in range(1, len(fr) + 1)]
+        findings = _zones_request(client, spend, model, effort, arm, video_path, vhash, fr, labels, fps, size, [None] * len(fr), run, pack, seed)
     else:
         rows, fps, size, claims = _load(panels, claims, out_dir)
         total = None

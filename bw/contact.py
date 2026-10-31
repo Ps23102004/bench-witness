@@ -9,16 +9,16 @@ from bw.packs import add_pack_arg, pack_for_run
 from bw.render import parse_boxes
 
 GAP_PX = 12      # max glove-to-skin distance in wire-size px
-OWN_IOU = 0.6    # a hand box this covered by a glove box is a gloved hand, not skin
+OWN_COVER = 0.8  # a hand box holding this share of a glove box's area is a gloved hand, not skin
 MIN_RUN, MERGE_GAP, PAD = 2, 2, 5  # frames: shortest window, gaps merged, +/- padding (0.5 s at 10 fps)
 
 
-def _iou(a, b):
-    w = min(a["x2"], b["x2"]) - max(a["x1"], b["x1"])
-    h = min(a["y2"], b["y2"]) - max(a["y1"], b["y1"])
-    i = max(0, w) * max(0, h)
-    u = (a["x2"] - a["x1"]) * (a["y2"] - a["y1"]) + (b["x2"] - b["x1"]) * (b["y2"] - b["y1"]) - i
-    return i / u if u > 0 else 0.0
+def _cover(h, g):
+    """Share of glove box g's area inside hand box h (containment, not IoU: a hand box may be much larger than its glove)."""
+    w = min(h["x2"], g["x2"]) - max(h["x1"], g["x1"])
+    ht = min(h["y2"], g["y2"]) - max(h["y1"], g["y1"])
+    a = (g["x2"] - g["x1"]) * (g["y2"] - g["y1"])
+    return max(0, w) * max(0, ht) / a if a > 0 else 0.0
 
 
 def _gap(a, b):
@@ -34,7 +34,7 @@ def contact_frames(gloves, hands, gap_px=GAP_PX) -> dict[int, list[float]]:
     """{frame: union box} of frames where a glove touches (or is within gap_px of) bare skin."""
     out = {}
     for f, gs in gloves.items():
-        pairs = [(g, h) for h in hands.get(f, []) if all(_iou(g2, h) < OWN_IOU for g2 in gs) for g in gs if _gap(g, h) <= gap_px]
+        pairs = [(g, h) for h in hands.get(f, []) if all(_cover(h, g2) < OWN_COVER for g2 in gs) for g in gs if _gap(g, h) <= gap_px]
         if pairs:
             out[f] = _union(*[b for p in pairs for b in p])
     return out

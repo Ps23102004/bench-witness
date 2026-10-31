@@ -47,6 +47,7 @@ def speak(run_dir, client=None) -> str:
     (rd / "verdict.txt").write_text(text + "\n")
     if shutil.which("say"):
         subprocess.run(["say", "-o", str(rd / "verdict.m4a"), "--data-format=aac", text], check=True)
+        subprocess.run(["afplay", str(rd / "verdict.m4a")], check=False)  # to the Mac's sound output (the glasses); never blocks the run
     else:
         print("warning: macOS `say` not found; wrote verdict.txt only")
     return text

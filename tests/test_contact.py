@@ -53,3 +53,8 @@ def test_run_length_and_merge():
     assert [(x["start_f"], x["end_f"]) for x in w] == [(5, 20)]
     w = compute(glove_always(60), on([10, 11, 30, 31]))["windows"]  # 18-frame gap stays split
     assert [(x["start_f"], x["end_f"]) for x in w] == [(5, 16), (25, 36)]
+
+
+def test_hand_box_containing_glove_is_gloved():
+    big = {f: (90, 90, 200, 200) for f in range(40)}  # IoU with the glove only 0.21, but holds all of it
+    assert compute(glove_always(), big)["windows"] == []

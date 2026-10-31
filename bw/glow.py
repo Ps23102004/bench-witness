@@ -14,7 +14,7 @@ from bw.car_judge import judge_car
 from bw.car_panels import frame_size_from_wire
 from bw.contact import write_contact
 from bw.packs import load_pack, pack_for_run, record_pack
-from bw.predict import predict
+from bw.predict import predict, refuse_late, seal_secondary
 from bw.privacy import mask_video
 from bw.spend import SPEND_PATH, SpendLog
 
@@ -40,6 +40,7 @@ def track(client, masked, pack, spend) -> tuple:
 
 def run_glow(run_dir, *, client, arms=ARMS, spend_path=SPEND_PATH, cap_usd=40.0, speak_client=None, speak=True) -> dict:
     run = Path(run_dir)
+    refuse_late(run)  # before any spend: a run whose UV photos exist can never be sealed
     pack = pack_for_run(run, load_pack("doffing"))
     record_pack(run, pack)
     spend = SpendLog(spend_path, cap_usd=cap_usd)
@@ -48,14 +49,24 @@ def run_glow(run_dir, *, client, arms=ARMS, spend_path=SPEND_PATH, cap_usd=40.0,
     (run / "panels.json").write_text(json.dumps({"panels": {}, "fps": fps, "frame_size": size, "n_frames": n}))  # frame arms read fps/size
     c = write_contact(run, pack)
     print(f"contact: {len(c['windows'])} window(s), {len(c['rows'])} frame(s)")
-    for arm in arms:
-        judge_car(client, masked, arm=arm, run_dir=run, spend=spend, pack=pack)
-    p = predict(run, arms[0])
-    print(f"prediction committed: {p['sealed_commit'][:12]}  -> take the UV photos now")
+    judge_car(client, masked, arm=arms[0], run_dir=run, spend=spend, pack=pack)
+    p = predict(run, arms[0])  # sealed now: nothing after this can block or change it
+    print(f"prediction committed: {p['sealed_commit'][:12]}")
     if speak:
-        from bw.speak import speak as say
-        print("verdict:", say(run, speak_client))
+        try:
+            from bw.speak import speak as say
+            print("verdict:", say(run, speak_client))
+        except Exception as e:
+            print(f"warning: verdict not spoken ({e!r}); read card.png")
+    for arm in arms[1:]:
+        try:
+            judge_car(client, masked, arm=arm, run_dir=run, spend=spend, pack=pack)
+        except Exception as e:  # spend cap, API or ffmpeg error: this arm scores unverifiable, the run goes on
+            print(f"warning: secondary arm {arm} failed ({e!r})")
+    s = seal_secondary(run)
+    print(f"secondary findings committed: {s[:12]}" if s else "no secondary findings to commit")
     print(f"spend so far: ${spend.total():.2f} of ${cap_usd:.0f}")
+    print("NOW take the UV photos")
     return p
 
 

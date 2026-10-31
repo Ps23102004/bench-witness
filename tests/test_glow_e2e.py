@@ -51,6 +51,7 @@ def git(*a, cwd):
 def run_dir(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # cache/ is cwd-relative
     monkeypatch.setenv("BW_PROTOCOL", "glow")
+    monkeypatch.setattr("bw.speak.shutil.which", lambda _: None)  # no say/afplay during tests
     repo = tmp_path / "repo"
     rd = repo / "runs" / "D01"
     rd.mkdir(parents=True)
@@ -82,17 +83,21 @@ def test_glow_end_to_end(run_dir, tmp_path):
     pred = json.loads((run_dir / "prediction.json").read_text())
     assert pred["zones"][HIT] == "contaminated" and all(pred["zones"][z] == "clean" for z in ZONES if z != HIT)
     repo = run_dir.parent.parent
-    assert git("rev-parse", "HEAD", cwd=repo) == p["sealed_commit"]
-    committed = set(git("show", "--name-only", "--format=", "HEAD", cwd=repo).splitlines())
-    assert {f"runs/D01/{n}" for n in ("prediction.json", "findings.contact_crops.json", "findings.shuffled_frames.json",
-                                     "findings.uniform_frames.json", "findings.whole_video.json")} <= committed
+    show = lambda c: set(git("show", "--name-only", "--format=", c, cwd=repo).splitlines())
+    sec = {f"runs/D01/findings.{a}.json" for a in ("shuffled_frames", "uniform_frames", "whole_video")}
+    assert {"runs/D01/prediction.json", "runs/D01/findings.contact_crops.json"} <= show(p["sealed_commit"])
+    assert not sec & show(p["sealed_commit"])  # sealed before the secondary arms ran
+    assert git("log", "-1", "--format=%s", cwd=repo) == "predict: D01 secondary" and sec <= show("HEAD")
     assert json.loads(git("show", "HEAD:runs/D01/prediction.json", cwd=repo))["zones"] == pred["zones"]
     assert (run_dir / "card.png").stat().st_size > 0
     assert "Likely contaminated: right wrist." in (run_dir / "verdict.txt").read_text()
 
-    (run_dir / "truth.json").write_text(json.dumps({"ordering_ok": True, "zones": {z: {"contaminated": z == HIT} for z in ZONES}}))
-    sb = scoreboard([run_dir])
-    assert sb["n_runs"] == 1 and sb["unverifiable_runs"] == []
+    from test_zone_gate import photos
+    photos(run_dir)  # UV photos after both seals
+    (run_dir / "truth.json").write_text(json.dumps({"ordering_ok": True, "exposure_ok": True, "threshold": {"glow_mm2": 10.0},
+                                                    "zones": {z: {"contaminated": z == HIT} for z in ZONES}}))
+    sb = scoreboard([run_dir], expected=("D01",))
+    assert sb["n_runs"] == 1 and sb["unverifiable_runs"] == {} and sb["tampered_arms"] == {}
     assert sb["arms"]["contact_crops"]["accuracy"] == 1.0 and sb["claims"]["A_zero_false_clean"]
 
 
@@ -102,3 +107,25 @@ def test_glow_no_contact_is_unverifiable(run_dir, tmp_path):
     assert fake.wonder == []  # fail closed: no Wonder call for contact_crops
     assert set(p["zones"].values()) == {"unverifiable"}
     assert "Could not see" in (run_dir / "verdict.txt").read_text()
+
+
+def test_secondary_failure_still_seals_and_says_take_photos(run_dir, tmp_path, monkeypatch, capsys):
+    import bw.glow
+    real = bw.glow.judge_car
+
+    def flaky(*a, arm, **kw):
+        if arm == "whole_video":
+            raise RuntimeError("upload timed out")
+        return real(*a, arm=arm, **kw)
+    monkeypatch.setattr(bw.glow, "judge_car", flaky)
+    go(run_dir, tmp_path, {f: [GLOVE] + ([BARE] if 8 <= f <= 12 else []) for f in range(20)})
+    out = capsys.readouterr().out
+    assert "prediction committed" in out and "secondary arm whole_video failed" in out
+    assert out.strip().splitlines()[-1] == "NOW take the UV photos"
+    assert not (run_dir / "findings.whole_video.json").exists()
+
+
+def test_refuses_before_any_api_call_when_uv_photos_exist(run_dir, tmp_path):
+    (run_dir / "uv_back.jpg").write_bytes(b"x")
+    with pytest.raises(SystemExit, match="before the UV photos"):
+        run_glow(run_dir, client=None, spend_path=tmp_path / "spend.jsonl", speak=False)  # client None: any API work would crash

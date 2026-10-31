@@ -21,11 +21,15 @@ def _git(*args, cwd):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
+def refuse_late(run_dir):
+    late = [n for n in LATE if (Path(run_dir) / n).exists()]
+    if late:
+        raise SystemExit(f"{run_dir}: {', '.join(late)} already exist; the prediction must be committed before the UV photos (protocol section 2)")
+
+
 def predict(run_dir, arm=PRIMARY, commit=True) -> dict:
     rd = Path(run_dir)
-    late = [n for n in LATE if (rd / n).exists()]
-    if late:
-        raise SystemExit(f"{rd}: {', '.join(late)} already exist; the prediction must be committed before the UV photos (protocol section 2)")
+    refuse_late(rd)
     src = rd / f"findings.{arm}.json"
     zones = predicted(json.loads(src.read_text())["findings"])
     pred = {"run": rd.name, "arm": arm, "zones": zones, "findings_sha256": file_sha256(src),
@@ -40,6 +44,21 @@ def predict(run_dir, arm=PRIMARY, commit=True) -> dict:
         pred["sealed_commit"] = _git("rev-parse", "HEAD", cwd=rd)
     card(pred, file_sha256(path), rd / "card.png")
     return pred
+
+
+def seal_secondary(run_dir):
+    """Second commit `predict: Dnn secondary` with findings files added or changed after the seal; None when nothing is new."""
+    rd = Path(run_dir)
+    refuse_late(rd)
+    primary = f"findings.{json.loads((rd / 'prediction.json').read_text())['arm']}.json"
+    files = sorted(f.name for f in rd.glob("findings.*.json") if f.name != primary)  # the primary stays as sealed with prediction.json
+    if not files:
+        return None
+    _git("add", "-f", *files, cwd=rd)
+    if not _git("diff", "--cached", "--name-only", "--", *files, cwd=rd):
+        return None
+    _git("commit", "-q", "-m", f"predict: {rd.name} secondary", "--", *files, cwd=rd)
+    return _git("rev-parse", "HEAD", cwd=rd)
 
 
 def card(pred, sha, out):
