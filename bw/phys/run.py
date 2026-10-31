@@ -14,7 +14,7 @@ from bw.phys.calibrate import PRESETS_MM, preset_for, scale_from_manual, scale_f
 from bw.phys.fit import fit_all
 from bw.phys.judge import ChoiceRejected, choose_model
 from bw.phys.stabilize import card_stats, stabilize_card
-from bw.phys.report import render_overlay, report_html
+from bw.phys.report import footer_html, render_overlay, report_html
 from bw.phys.track import track_object
 from bw.spend import SPEND_PATH, SpendLog
 
@@ -58,6 +58,7 @@ def main(argv=None):
     out = Path(a.out_dir or Path(a.video).parent)
     out.mkdir(parents=True, exist_ok=True)
     client, spend = _LazyClient(), SpendLog(a.spend_log, **({} if a.cap_usd is None else {"cap_usd": a.cap_usd}))
+    spent_before = spend.total()
     traj = track_object(client, a.video, a.target, reference_phrase=a.reference if a.scale_mm_per_px is None else None, spend=spend)
     (out / "trajectory.json").write_text(json.dumps(traj, indent=1))
 
@@ -86,7 +87,9 @@ def main(argv=None):
         choice["caveats"].insert(0, f"Wonder's choice was rejected ({e}); fell back to lowest AIC")
     (out / "fits.json").write_text(json.dumps({"scale": scale, "context": context, "choice": choice, "fits": fits}, indent=1))
 
-    (out / "report.html").write_text(report_html(traj_view, fits, choice, scale=scale, title=out.name))
+    cached = spend.total() == spent_before  # nothing new was billed: SAM and the judge came from cache
+    footer = footer_html(Path(a.video).parent, fits, choice, context, cached=cached)  # provenance, cost, capture badge
+    (out / "report.html").write_text(report_html(traj_view, fits, choice, scale=scale, title=out.name, footer=footer))
     chosen = next(f for f in fits if f["model"] == choice["chosen_model"])
     render_overlay(a.video, traj_view, chosen, m, out / "overlay.mp4")
     head = ", ".join(f"{k}={v['value']:.4g}±{v['se']:.2g} {v['unit']}" for k, v in choice["physical_params"].items())

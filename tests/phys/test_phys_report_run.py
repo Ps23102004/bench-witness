@@ -90,6 +90,8 @@ def test_run_cli_end_to_end_no_wonder(tmp_path, monkeypatch, sim_video):
     assert fits["choice"]["physical_params"]["g"]["value"] == pytest.approx(9.80665, rel=0.05)
     assert fits["scale"]["source"] == "reference"
     assert {f["model"] for f in fits["fits"]} >= {"free_fall", "damped_pendulum"}
+    page = (run_dir / "report.html").read_text()
+    assert "Provenance" in page and "protocol" in page and "phone on tripod" in page  # footer is wired into the run
 
 
 def test_run_rejects_missing_scale(tmp_path, monkeypatch):
