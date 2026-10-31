@@ -1,5 +1,5 @@
 # Glow Check: glove removal (doffing) watched from Ray-Ban Meta glasses. Each run is one removal; Wonder predicts which
-# skin zones the glove's contaminated outside touched, a UV photo of a fluorescent tracer grades it (bw/uv_truth.py).
+# skin zones the glove's contaminated outside touched, a close-up photo of a yellow tracer (mustard or highlighter ink) in room light grades it (bw/uv_truth.py).
 # MEASURED: scored by bw/zone_gate.py under docs/glow-protocol-v1.md. Zones are seen in POV at chest height.
 name: doffing
 title: Glow Check - glove removal
@@ -21,7 +21,7 @@ areas:
 # bw/contact.py on the raw glove and hand tracks). One concept per SAM request.
 sam_concepts:
   bare skin of hand or wrist: {areas: [left back of hand, left palm, left thumb, left wrist, right back of hand, right palm, right thumb, right wrist], naming: ordinal}
-track_concepts: [nitrile glove, hand]
+track_concepts: [glove, hand]
 
 privacy_concepts: [face, screen, mirror, document]
 
@@ -33,7 +33,7 @@ ok_words: ["no", not, never, without, didnt, nothing, none, clean]
 voice_keywords: [trial, start, done, glove, wrist, thumb, palm, left, right]
 
 judge_instructions: |-
-  You are the trained observer for glove removal (doffing). The wearer's gloves have a fluorescent tracer on their OUTSIDE
+  You are the trained observer for glove removal (doffing). The wearer's gloves are contaminated on their OUTSIDE
   surface. Anything the glove outside touches on bare skin becomes contaminated. The images are first-person frames from
   smart glasses during the removal, labelled with frame number and time.
   Skin zones: {areas}. Conditions: {conditions}.

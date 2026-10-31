@@ -17,7 +17,7 @@ RECTS = {"image_size": [W, H], "card": CARD,
                   "right back of hand": [20, 180, 120, 280], "right thumb": R["thumb"], "right wrist": R["wrist"]},
          "palm": {"left palm": [20, 70, 120, 170], "left thumb": L["thumb"], "left wrist": L["wrist"],
                   "right palm": [20, 180, 120, 280], "right thumb": R["thumb"], "right wrist": R["wrist"]}}
-YG = (190, 255, 40)
+YG = (210, 165, 30)  # mustard yellow in room light (visible-tracer default)
 
 
 def photo(path, blob=None, size=40, exif_time=None, orient=None, exposure=None):
@@ -172,3 +172,11 @@ def test_threshold_from_sealed_protocol(tmp_path):
     assert uv.resolve_threshold(None, p) == 12.5 and uv.resolve_threshold(12.5, p) == 12.5
     with pytest.raises(ValueError, match="differs"):
         uv.resolve_threshold(20, p)
+
+
+def test_visible_yellow_tracer_not_skin():
+    """Room-light default: mustard / highlighter yellow counts; light and dark skin tones and a white glove do not."""
+    from bw.uv_truth import DEFAULT_PARAMS, glow_mask
+    px = np.array([[[205, 160, 30], [235, 225, 60],      # mustard, highlighter yellow
+                    [224, 180, 150], [120, 80, 55], [70, 45, 30], [245, 245, 240]]], np.uint8)  # skin tones, white glove
+    assert glow_mask(px, DEFAULT_PARAMS, base_v=0.5).tolist() == [[True, True, False, False, False, False]]

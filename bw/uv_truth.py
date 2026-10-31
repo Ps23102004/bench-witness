@@ -1,4 +1,4 @@
-"""UV-photo ground truth for Glow Check: pure code, no API call. Contract: docs/glow-contracts.md.
+"""Truth-photo ground truth for Glow Check (visible yellow tracer in room light; UV_PARAMS for a UV tracer): pure code, no API call. Contract: docs/glow-contracts.md.
 
 Hand-written rectangles file (operator writes once, pixel coords of the stand photo, [x1, y1, x2, y2]):
     {"image_size": [w, h],
@@ -12,7 +12,7 @@ Then calibrate (clean control photos), which writes protocol/uv_template.json wi
     python -m bw.uv_truth calibrate control_back.jpg control_palm.jpg rects.json
     python -m bw.uv_truth grade runs/D01                       # threshold read from docs/glow-protocol-v1.md
     python -m bw.uv_truth control cb.jpg cp.jpg --after D08     # drift check -> runs/controls/after_D08.json
-The threshold is typed into docs/glow-protocol-v1.md; calibrate only suggests 3x false_glow_mm2. Zone keys must equal
+The threshold is typed into docs/glow-protocol-v1.md; calibrate only suggests max(3x false_glow_mm2, MIN_THRESHOLD_MM2). Zone keys must equal
 the doffing pack areas. Calibrate also stores per zone/view control median V (the glow baseline), EXIF Orientation and
 exposure; grade raises on an orientation change and marks exposure_ok false when ExposureTime/ISO is >1.5x off.
 
@@ -40,10 +40,14 @@ CARD_MM = 85.6
 DEFAULT_TEMPLATE = Path("protocol/uv_template.json")
 DEFAULT_PROTOCOL = Path("docs/glow-protocol-v1.md")
 EXPOSURE_TOL = 1.5
-DEFAULT_PARAMS = {
-    "bands": [{"hue": [55, 100], "min_s": 0.35, "min_v": 0.6},     # highlighter / Glo Germ yellow-green
-              {"hue": [180, 260], "min_s": 0.08, "min_v": 0.75}],  # blue-white
-    "k_over_median": 0.15,                                          # V must exceed control zone median V by this
+DEFAULT_PARAMS = {  # visible yellow tracer (mustard, or highlighter ink in hand soap) photographed in room light
+    "bands": [{"hue": [40, 70], "min_s": 0.45, "min_v": 0.35}],  # pilot P2 tunes via rects.json "params"  # saturated yellow; skin sits near hue 10-35 at lower saturation
+    "k_over_median": None,                                       # None: colour test only (a stain can be darker than skin)
+}
+MIN_THRESHOLD_MM2 = 10.0  # about a 3 x 3 mm patch: clean controls often show 0 false glow, and 0 is no threshold
+UV_PARAMS = {  # if a 365 nm torch is ever used: fluorescent yellow-green / blue-white, brighter than the control skin
+    "bands": [{"hue": [55, 100], "min_s": 0.35, "min_v": 0.6}, {"hue": [180, 260], "min_s": 0.08, "min_v": 0.75}],
+    "k_over_median": 0.15,
 }
 VIEWS = {"back": "uv_back.jpg", "palm": "uv_palm.jpg"}
 
@@ -55,7 +59,7 @@ def sha256(path):
 def load(path):
     path = Path(path)
     if not path.is_file():
-        raise FileNotFoundError(f"UV photo missing: {path}; refusing to write a truth without it")
+        raise FileNotFoundError(f"truth photo missing: {path}; refusing to write a truth without it")
     return ImageOps.exif_transpose(Image.open(path)).convert("RGB")
 
 
@@ -104,12 +108,13 @@ def hsv(rgb):
 
 
 def glow_mask(rgb, params, base_v):
-    """Boolean mask of fluorescent pixels in an HxWx3 uint8 crop. base_v: the clean control's median V for the zone."""
+    """Boolean mask of tracer pixels in an HxWx3 uint8 crop. base_v: the clean control's median V for the zone."""
     h, s, v = hsv(rgb)
     band = np.zeros(h.shape, bool)
     for b in params["bands"]:
         band |= (h >= b["hue"][0]) & (h <= b["hue"][1]) & (s >= b["min_s"]) & (v >= b["min_v"])
-    return band & (v > base_v + params["k_over_median"])
+    k = params.get("k_over_median")
+    return band if k is None else band & (v > base_v + k)
 
 
 def check_zones(template):
@@ -166,13 +171,13 @@ def calibrate(control_back, control_palm, template_rects_json, out=DEFAULT_TEMPL
     zones = {z: {"glow_frac": g / n, "glow_mm2": g * px_mm2} for z, (g, n) in glow.items()}
     false_glow = max(v["glow_mm2"] for v in zones.values())
     template.update(mm_per_px=mm_per_px(template), false_glow_mm2=false_glow, control_zones=zones,
-                    suggested_threshold_mm2=3 * false_glow,
+                    suggested_threshold_mm2=max(3 * false_glow, MIN_THRESHOLD_MM2),
                     control_photos_sha256={"back": sha256(control_back), "palm": sha256(control_palm)})
     template["control_sha256"] = hashlib.sha256(
         (template["control_photos_sha256"]["back"] + template["control_photos_sha256"]["palm"]).encode()).hexdigest()
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(json.dumps(template, indent=2))
-    print(f"false_glow_mm2={false_glow:.3f}  suggested threshold (3x) = {3 * false_glow:.3f} mm2  "
+    print(f"false_glow_mm2={false_glow:.3f}  suggested threshold max(3x, {MIN_THRESHOLD_MM2:g}) = {max(3 * false_glow, MIN_THRESHOLD_MM2):.3f} mm2  "
           f"(type it into the protocol; not applied)  wrote {out}")
     return template
 
@@ -243,8 +248,8 @@ def measure(paths, template):
 
 def control(control_back, control_palm, template, threshold_mm2, after, out_dir=Path("runs/controls")):
     """Drift check (protocol section 3): writes <out_dir>/after_DNN.json {zones: glow_mm2, pass}."""
-    if not re.fullmatch(r"D\d\d", after):
-        raise ValueError(f"--after must look like D08, got {after!r}")
+    if not re.fullmatch(r"D\d\d|P\d", after):  # P2: the pilot's post-wash carry-over check (never read by zone_gate)
+        raise ValueError(f"--after must look like D08 (or P2 in the pilot), got {after!r}")
     if not isinstance(template, dict):
         template = json.loads(Path(template).read_text())
     zones = {z: mm2 for z, (mm2, _) in measure({"back": control_back, "palm": control_palm}, template).items()}

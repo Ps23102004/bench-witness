@@ -23,7 +23,7 @@ def glove_always(n=40):
 def test_writes_contact_json_with_padding(tmp_path):
     (tmp_path / "sam").mkdir()
     hand = {f: (155, 100, 200, 150) if 20 <= f < 24 else (300, 100, 340, 150) for f in range(40)}  # 5 px away for f 20..23
-    (tmp_path / "sam" / "nitrile glove.txt").write_text(wire(glove_always()))
+    (tmp_path / "sam" / "glove.txt").write_text(wire(glove_always()))
     (tmp_path / "sam" / "hand.txt").write_text(wire(hand))
     res = ct.write_contact(tmp_path, load_pack("doffing"))
     assert res["windows"] == [{"start_f": 15, "end_f": 28, "box": [100.0, 100.0, 200.0, 150.0]}]

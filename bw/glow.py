@@ -1,5 +1,5 @@
 """Glow Check, one command per glove removal: mask -> SAM glove + hand -> contact windows -> Wonder arms -> sealed prediction
--> spoken verdict. The UV photos come AFTER this prints "prediction committed" (docs/glow-protocol-v1.md section 2).
+-> spoken verdict. The truth photos come AFTER this prints "prediction committed" (docs/glow-protocol-v1.md section 2).
 
 uv run python -m bw.glow runs/D01 [--from raw/clip.mp4] [--no-speak] [--cap-usd 40]
 Grade later:  uv run python -m bw.uv_truth grade runs/D01 --threshold-mm2 X ; uv run python -m bw.zone_gate runs/D*
@@ -40,7 +40,7 @@ def track(client, masked, pack, spend) -> tuple:
 
 def run_glow(run_dir, *, client, arms=ARMS, spend_path=SPEND_PATH, cap_usd=40.0, speak_client=None, speak=True) -> dict:
     run = Path(run_dir)
-    refuse_late(run)  # before any spend: a run whose UV photos exist can never be sealed
+    refuse_late(run)  # before any spend: a run whose truth photos exist can never be sealed
     pack = pack_for_run(run, load_pack("doffing"))
     record_pack(run, pack)
     spend = SpendLog(spend_path, cap_usd=cap_usd)
@@ -66,7 +66,7 @@ def run_glow(run_dir, *, client, arms=ARMS, spend_path=SPEND_PATH, cap_usd=40.0,
     s = seal_secondary(run)
     print(f"secondary findings committed: {s[:12]}" if s else "no secondary findings to commit")
     print(f"spend so far: ${spend.total():.2f} of ${cap_usd:.0f}")
-    print("NOW take the UV photos")
+    print("NOW take the truth photos (back, palm)")
     return p
 
 

@@ -65,7 +65,7 @@ def run_dir(tmp_path, monkeypatch):
 
 
 def go(rd, tmp_path, hands, arms=("contact_crops", "shuffled_frames", "uniform_frames", "whole_video")):
-    fake = Fake({"nitrile glove": wire({f: [GLOVE] for f in range(20)}), "hand": wire(hands)})
+    fake = Fake({"glove": wire({f: [GLOVE] for f in range(20)}), "hand": wire(hands)})
     p = run_glow(rd, client=fake, arms=arms, spend_path=tmp_path / "spend.jsonl", speak_client=None)
     return fake, p
 
@@ -121,11 +121,11 @@ def test_secondary_failure_still_seals_and_says_take_photos(run_dir, tmp_path, m
     go(run_dir, tmp_path, {f: [GLOVE] + ([BARE] if 8 <= f <= 12 else []) for f in range(20)})
     out = capsys.readouterr().out
     assert "prediction committed" in out and "secondary arm whole_video failed" in out
-    assert out.strip().splitlines()[-1] == "NOW take the UV photos"
+    assert out.strip().splitlines()[-1] == "NOW take the truth photos (back, palm)"
     assert not (run_dir / "findings.whole_video.json").exists()
 
 
 def test_refuses_before_any_api_call_when_uv_photos_exist(run_dir, tmp_path):
     (run_dir / "uv_back.jpg").write_bytes(b"x")
-    with pytest.raises(SystemExit, match="before the UV photos"):
+    with pytest.raises(SystemExit, match="before the truth photos"):
         run_glow(run_dir, client=None, spend_path=tmp_path / "spend.jsonl", speak=False)  # client None: any API work would crash

@@ -130,7 +130,7 @@ def load_runs(run_dirs, arms, expected=EXPECTED):
         order = uv_ordering_ok(rd, photos) if t is not None and all(p.exists() for p in photos) else None  # recomputed, never trusted
         reason = ("missing" if not rd.is_dir() else "no truth" if t is None else "tamper" if {PRIMARY, "prediction"} & set(tampered)
                   else "ordering" if order is not True else "exposure" if t.get("exposure_ok") is not True else None)
-        if reason is None:  # a secondary arm sealed after the UV light is not scored
+        if reason is None:  # a secondary arm sealed after the truth photos is not scored
             shot = min(exif_time(p) for p in photos)
             for a in arms:
                 at = _sealed_at(rd, f"findings.{a}.json")
@@ -207,7 +207,7 @@ def markdown(sb):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Score Glow Check runs against UV truth.")
+    ap = argparse.ArgumentParser(description="Score Glow Check runs against photo truth.")
     ap.add_argument("run_dirs", nargs="+")
     ap.add_argument("--out-dir", default="results")
     a = ap.parse_args(argv)

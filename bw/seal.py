@@ -15,11 +15,12 @@ def _sha(path: Path) -> str:
 
 
 def _check_filled(protocol_path: Path) -> None:
-    """Raise ValueError at the first real <<FILL marker; headers and `backticked` mentions are prose."""
+    """Raise ValueError at the first real <<FILL marker (one with content, backticked or not); headers and the bare
+    `<<FILL>>` mention are prose."""
     for n, line in enumerate(Path(protocol_path).read_text().splitlines(), 1):
         if line.startswith("#"):
             continue
-        if "<<FILL" in re.sub(r"`[^`]*`", "", line):
+        if re.search(r"<<FILL[^>]", line) or "<<FILL" in re.sub(r"`[^`]*`", "", line):
             raise ValueError(f"unfilled: <<FILL>> remains at line {n}")
 
 

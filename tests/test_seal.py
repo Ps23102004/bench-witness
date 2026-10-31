@@ -121,3 +121,12 @@ def test_phys_run_defaults_env(monkeypatch):
     with pytest.raises(SystemExit):
         r.main([])  # argparse exits on missing args, after the env default is set
     assert os.environ["BW_PROTOCOL"] == "phys"
+
+
+def test_backticked_marker_with_content_is_unfilled(tmp_path):
+    import pytest
+    from bw.seal import _check_filled
+    p = tmp_path / "p.md"
+    p.write_text("# head <<FILL x>>\nmention `<<FILL>>` is prose\ntracer (`<<FILL tracer: soap>>`)\n")
+    with pytest.raises(ValueError, match="line 3"):
+        _check_filled(p)
