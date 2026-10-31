@@ -1,0 +1,75 @@
+"""Seal Wonder's zone prediction in git BEFORE the UV photo exists, then draw the prediction card.
+
+uv run python -m bw.predict runs/D01 [--arm contact_crops] [--no-commit]
+"""
+import argparse
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from bw.cache import file_sha256
+from bw.zone_gate import PRIMARY, ZONES, predicted
+
+COLOURS = {"contaminated": "#e0302a", "clean": "#2fa84f", "unverifiable": "#8a8a8a"}
+LATE = ("truth.json", "uv_back.jpg", "uv_palm.jpg")
+
+
+def _git(*args, cwd):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def predict(run_dir, arm=PRIMARY, commit=True) -> dict:
+    rd = Path(run_dir)
+    late = [n for n in LATE if (rd / n).exists()]
+    if late:
+        raise SystemExit(f"{rd}: {', '.join(late)} already exist; the prediction must be committed before the UV photos (protocol section 2)")
+    src = rd / f"findings.{arm}.json"
+    zones = predicted(json.loads(src.read_text())["findings"])
+    pred = {"run": rd.name, "arm": arm, "zones": zones, "findings_sha256": file_sha256(src),
+            "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "git_commit": _git("rev-parse", "HEAD", cwd=rd)}
+    path = rd / "prediction.json"
+    path.write_text(json.dumps(pred, indent=1))
+    if commit:
+        _git("add", "-f", path.name, cwd=rd)
+        _git("commit", "-q", "-m", f"predict: {rd.name} {arm}", "--", path.name, cwd=rd)  # only this file, never other staged work
+        pred["sealed_commit"] = _git("rev-parse", "HEAD", cwd=rd)
+    card(pred, file_sha256(path), rd / "card.png")
+    return pred
+
+
+def card(pred, sha, out):
+    """Two hands, four zones each (back, palm, thumb, wrist), coloured by prediction; hash and time underneath."""
+    img = Image.new("RGB", (720, 420), "#111111")
+    d = ImageDraw.Draw(img)
+    for h, side in enumerate(("left", "right")):
+        x0 = 40 + h * 350
+        d.text((x0, 16), f"{side.upper()} HAND", fill="#ffffff")
+        for i, part in enumerate(("back of hand", "palm", "thumb", "wrist")):
+            z = f"{side} {part}"
+            c = pred["zones"][z]
+            box = [x0, 40 + i * 70, x0 + 300, 100 + i * 70]
+            d.rectangle(box, fill=COLOURS[c])
+            d.text((box[0] + 10, box[1] + 22), f"{part}: {c.upper()}", fill="#ffffff")
+    d.text((40, 330), f"{pred['run']}  arm {pred['arm']}", fill="#dddddd")
+    d.text((40, 350), f"prediction sha256 {sha[:16]}  {pred['created_utc']}", fill="#dddddd")
+    d.text((40, 370), f"sealed in git {pred.get('sealed_commit', 'not committed')[:12]} before the UV light", fill="#dddddd")
+    img.save(out)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Commit the zone prediction before the UV photo.")
+    ap.add_argument("run_dir")
+    ap.add_argument("--arm", default=PRIMARY)
+    ap.add_argument("--no-commit", action="store_true")
+    a = ap.parse_args(argv)
+    p = predict(a.run_dir, a.arm, commit=not a.no_commit)
+    print(json.dumps(p["zones"], indent=1))
+    print(f"-> {Path(a.run_dir) / 'card.png'}  commit {p.get('sealed_commit', '-')}")
+
+
+if __name__ == "__main__":
+    main()
