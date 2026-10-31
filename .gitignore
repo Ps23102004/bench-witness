@@ -11,3 +11,4 @@ cache/*
 !runs/P*/sam-input*.mp4
 !runs/F*/sam-input*.mp4
 !runs/S*/sam-input*.mp4
+*.wav

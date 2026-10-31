@@ -5,6 +5,7 @@ from bw.cache import cache_key, cached
 from bw.pricing import PRICES, cost_from_usage
 
 MAX_OUTPUT_TOKENS = 4000
+DEFAULT_MODEL, DEFAULT_EFFORT = "muse-wonder-1.0", "low"
 ESTIMATE_USD = 0.10  # text-only call: a few thousand tokens in, a few hundred out
 
 SCHEMA = {
@@ -63,7 +64,12 @@ def _resolve(raw, fits, source):
             "physical_params": {n: derived[n] for n in names if n in derived}, "caveats": caveats, "source": source}
 
 
-def choose_model(client, fits, *, context=None, no_wonder=False, spend=None, model="muse-wonder-1.0", effort="low", note="phys judge"):
+def judge_key(prompt, model=DEFAULT_MODEL, effort=DEFAULT_EFFORT):
+    """Cache key of the model-choice call; the report footer recomputes it to show the prompt hash."""
+    return cache_key(kind="phys_judge", model=model, prompt=prompt, effort=effort, schema=SCHEMA, max_output_tokens=MAX_OUTPUT_TOKENS)
+
+
+def choose_model(client, fits, *, context=None, no_wonder=False, spend=None, model=DEFAULT_MODEL, effort=DEFAULT_EFFORT, note="phys judge"):
     """{chosen_model, reason, physical_params {name: {value, se, unit}}, caveats, confidence, source}.
 
     no_wonder: lowest AIC, no client needed. Otherwise one structured-output call, cached by prompt hash;
@@ -77,7 +83,7 @@ def choose_model(client, fits, *, context=None, no_wonder=False, spend=None, mod
     if model not in PRICES:
         raise ValueError(f"unpriced model {model!r}; known: {sorted(PRICES)}")
     prompt = build_prompt(fits, context or {})
-    key = cache_key(kind="phys_judge", model=model, prompt=prompt, effort=effort, schema=SCHEMA, max_output_tokens=MAX_OUTPUT_TOKENS)
+    key = judge_key(prompt, model, effort)
 
     def produce():
         if spend is not None:
