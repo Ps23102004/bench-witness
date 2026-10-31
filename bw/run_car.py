@@ -6,7 +6,7 @@ from pathlib import Path
 
 from bw import render
 from bw import sam_events as se
-from bw.car_judge import ARMS, judge_car
+from bw.car_judge import ARMS as ALL_ARMS, CAR_ARMS as ARMS, judge_car  # ARMS: the car arms run_car runs by default
 from bw.car_panels import frame_size_from_wire, track_panels, write_panels
 from bw.ledger import build_ledger, read_ledger, write_ledger
 from bw.packs import CAR, PackError, add_pack_arg, pack_for_run, record_pack

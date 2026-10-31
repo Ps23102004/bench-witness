@@ -22,7 +22,9 @@ from bw.spend import SpendLog
 from bw.voice_claims import frame_window
 
 log = logging.getLogger(__name__)
-ARMS = ["whole_video", "sam_crops", "voice_frames", "uniform_frames", "contact_crops", "shuffled_frames"]
+CAR_ARMS = ["whole_video", "sam_crops", "voice_frames", "uniform_frames"]  # the pre-registered car arms (run_car default)
+GLOW_ARMS = ["contact_crops", "shuffled_frames"]  # one request for all zones (doffing pack, docs/glow-protocol-v1.md)
+ARMS = CAR_ARMS + GLOW_ARMS
 CONDITIONS = CAR.conditions  # alias of the car pack (packs/car.yaml)
 DEFAULT_ESTIMATE_USD = 1.0
 MAX_OUTPUT_TOKENS = 4000
