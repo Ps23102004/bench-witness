@@ -34,8 +34,9 @@ def predict(run_dir, arm=PRIMARY, commit=True) -> dict:
     path = rd / "prediction.json"
     path.write_text(json.dumps(pred, indent=1))
     if commit:
-        _git("add", "-f", path.name, cwd=rd)
-        _git("commit", "-q", "-m", f"predict: {rd.name} {arm}", "--", path.name, cwd=rd)  # only this file, never other staged work
+        sealed = [path.name, *sorted(f.name for f in rd.glob("findings.*.json"))]  # every arm, so none can be re-run after the light
+        _git("add", "-f", *sealed, cwd=rd)
+        _git("commit", "-q", "-m", f"predict: {rd.name} {arm}", "--", *sealed, cwd=rd)  # only these files, never other staged work
         pred["sealed_commit"] = _git("rev-parse", "HEAD", cwd=rd)
     card(pred, file_sha256(path), rd / "card.png")
     return pred

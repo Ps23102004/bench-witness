@@ -29,7 +29,7 @@ def test_commit_only_prediction_and_card(repo):
     p = predict(rd)
     assert p["zones"]["left thumb"] == "contaminated" and sum(c == "unverifiable" for c in p["zones"].values()) == len(ZONES) - 1
     files = subprocess.run(["git", "-C", str(root), "show", "--name-only", "--format=", "HEAD"], capture_output=True, text=True).stdout.split()
-    assert files == ["runs/D01/prediction.json"]  # the staged other.txt was not swept in
+    assert sorted(files) == ["runs/D01/findings.contact_crops.json", "runs/D01/prediction.json"]  # the staged other.txt was not swept in
     assert (rd / "card.png").exists()
 
 

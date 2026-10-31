@@ -31,5 +31,5 @@ Headline rules: A and B pass: "the glasses caught N of M contaminated zones with
 
 ## 6. Pilot and deadlines
 - Pilot (never scored), Nov 1 by 10:00: two clean-control UV photo pairs; P1 correct removal and P2 deliberate snap, each followed by UV photos; run with `BW_UNSEALED=1 --cap-usd 2`. Go criteria, all required: tracer glow visible on P2 skin and not on controls; SAM finds glove and hand in at least 80% of frames during the removal; Wonder names at least one zone in P2 that the UV confirms. If any fail, change glove colour or tracer once and re-pilot by 11:00. If it fails twice, fall back to Deposit Shield (`00 - Inbox/roast-sessions/2026-10-31-meta-rejudge/`) and say so.
-- Budget: whole plan under $15; `--cap-usd 30`; never above $135.
+- Budget: about $1 per run (SAM 6 concepts, 4 Wonder arms, one Spark sentence); whole plan under $25; `--cap-usd 40`; never above $135.
 - Scored runs done by Nov 1 18:00. Scoreboard by Nov 2 12:00.
