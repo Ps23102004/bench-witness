@@ -155,3 +155,73 @@ def test_findings_filtered_to_requested_panel(tmp_path, monkeypatch):
     fake.responses = SimpleNamespace(create=stray)
     out = judge_car(fake, make_video(tmp_path), arm="uniform_frames", panels=PANELS_FIXTURE, spend=SpendLog(tmp_path / "s.jsonl"), run_dir=tmp_path)
     assert not [f for f in out["findings"] if f["condition"] == "dent" and f["panel"] == "roof" and f["confidence"] == 1]
+
+
+# --- contact_crops / shuffled_frames: one request for every zone (doffing pack) ---
+def _doff():
+    from bw.packs import load_pack
+    return load_pack("doffing")
+
+
+class ZoneWonder(FakeWonder):
+    """Answers a subset of zones; records the per-request labels."""
+    def __init__(self, answer=("left palm",)):
+        super().__init__()
+        self.answer, self.labels = answer, []
+
+    def _respond(self, **kw):
+        self.requests.append(kw)
+        c = kw["input"][0]["content"]
+        assert "Report one finding for EVERY zone" in c[0]["text"]
+        self.labels.append([x["text"] for x in c[1:] if x["type"] == "input_text"])
+        out = {"findings": [{"panel": z, "condition": "contaminated", "confidence": 0.8, "t_s": 1.0, "evidence": "x"} for z in self.answer]}
+        return SimpleNamespace(output_text=json.dumps(out), usage=USAGE)
+
+
+def _contact(tmp_path, frames):
+    (tmp_path / "contact.json").write_text(json.dumps({"fps": 10, "frame_size": [64, 48], "windows": [],
+                                                       "rows": [[f, f / 10, 10, 10, 30, 30] for f in frames]}))
+
+
+def test_contact_crops_one_request_missing_zones_filled(tmp_path, monkeypatch):
+    fake = ZoneWonder(); monkeypatch.chdir(tmp_path); _contact(tmp_path, range(20, 60))
+    out = judge_car(fake, make_video(tmp_path), arm="contact_crops", spend=SpendLog(tmp_path / "s.jsonl"), run_dir=tmp_path, pack=_doff())
+    assert len(fake.requests) == 1 and len(fake.labels[0]) == 12 and fake.labels[0][0] == "frame 20 t=2.00s"
+    by = {f["panel"]: f for f in out["findings"]}
+    assert set(by) == set(_doff().areas) and by["left palm"]["condition"] == "contaminated"
+    assert by["right wrist"] == {"panel": "right wrist", "condition": "unverifiable", "confidence": 0, "t_s": None, "evidence": "no finding returned"}
+    assert (tmp_path / "findings.contact_crops.json").exists()
+
+
+def test_contact_crops_no_windows_fails_closed_without_call(tmp_path, monkeypatch):
+    fake = ZoneWonder(); monkeypatch.chdir(tmp_path)
+    for setup in (lambda: None, lambda: _contact(tmp_path, [])):  # missing file, then empty rows
+        setup()
+        out = judge_car(fake, make_video(tmp_path), arm="contact_crops", spend=SpendLog(tmp_path / "s.jsonl"), run_dir=tmp_path, pack=_doff())
+        assert [f["panel"] for f in out["findings"]] == _doff().areas and {f["condition"] for f in out["findings"]} == {"unverifiable"}
+    assert fake.requests == []
+
+
+def test_contact_crops_boxes_change_cache_key(tmp_path, monkeypatch):
+    fake = ZoneWonder(); monkeypatch.chdir(tmp_path); _contact(tmp_path, range(20, 30))
+    kw = dict(arm="contact_crops", spend=SpendLog(tmp_path / "s.jsonl"), run_dir=tmp_path, pack=_doff())
+    v = make_video(tmp_path)
+    judge_car(fake, v, **kw); judge_car(fake, v, **kw)
+    assert len(fake.requests) == 1
+    (tmp_path / "contact.json").write_text(json.dumps({"fps": 10, "frame_size": [64, 48], "windows": [],
+                                                       "rows": [[f, f / 10, 20, 20, 40, 40] for f in range(20, 30)]}))
+    judge_car(fake, v, **kw)
+    assert len(fake.requests) == 2
+
+
+def test_shuffled_frames_deterministic_one_request_no_times(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    v = make_video(tmp_path)
+    orders = []
+    for n in (1, 2):
+        fake = ZoneWonder(); frames = []
+        monkeypatch.setattr(cj, "grab_frame", lambda vv, t, fr=frames: fr.append(round(t * 10)) or Image.new("RGB", (64, 48)))
+        out = judge_car(fake, v, arm="shuffled_frames", panels=PANELS_FIXTURE, run=n, spend=SpendLog(tmp_path / "s.jsonl"), run_dir=tmp_path, pack=_doff())
+        assert len(fake.requests) == 1 and fake.labels[0] == [f"image {k}" for k in range(1, 13)] and len(out["findings"]) == 8
+        orders.append(frames)
+    assert orders[0] == orders[1] and orders[0] != sorted(orders[0]) and sorted(orders[0])[0] == 0 and sorted(orders[0])[-1] == 119

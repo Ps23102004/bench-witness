@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import logging
+import random
 import subprocess
 import sys
 from contextlib import contextmanager, nullcontext
@@ -21,7 +22,7 @@ from bw.spend import SpendLog
 from bw.voice_claims import frame_window
 
 log = logging.getLogger(__name__)
-ARMS = ["whole_video", "sam_crops", "voice_frames", "uniform_frames"]
+ARMS = ["whole_video", "sam_crops", "voice_frames", "uniform_frames", "contact_crops", "shuffled_frames"]
 CONDITIONS = CAR.conditions  # alias of the car pack (packs/car.yaml)
 DEFAULT_ESTIMATE_USD = 1.0
 MAX_OUTPUT_TOKENS = 4000
@@ -164,6 +165,26 @@ def _frame_request(client, spend, model, effort, arm, video_path, vhash, panel, 
     return [f for f in found if f["panel"] == panel]
 
 
+def _zones_request(client, spend, model, effort, arm, video_path, vhash, frames, labels, fps, frame_size, boxes, run, pack, seed=None):
+    """ONE request for every zone; frames in the given order, each with its label. Zones Wonder skips -> unverifiable, confidence 0."""
+    def content():
+        c = [{"type": "input_text", "text": f"{pack.instructions}\n\nReport one finding for EVERY zone. The images are frames from the {pack.subject_noun}."}]
+        for f, lab, box in zip(frames, labels, boxes):
+            img = grab_frame(video_path, f / fps)
+            if box:
+                img = _crop(img, box, frame_size)
+            c += [{"type": "input_text", "text": lab}, {"type": "input_image", "image_url": _data_url(img)}]
+        return nullcontext(c)
+
+    parts = dict(frames=list(frames), labels=labels, run=run, prompt=pack.instructions, frame_size=frame_size, expand=EXPAND, quality=JPEG_QUALITY,
+                 boxes=[b[2:6] if b else None for b in boxes], seed=seed)
+    got = {}
+    for f in _ask(client, spend, model, effort, arm, video_path, vhash, parts, content, pack):
+        got.setdefault(f["panel"], f)
+    return [got.get(a) or {"panel": a, "condition": "unverifiable", "confidence": 0, "t_s": None, "evidence": "no finding returned"}
+            for a in pack.areas]
+
+
 def judge_car(client, video_path, *, arm, panels=None, claims=None, frames_per_panel=12, model="muse-wonder-1.0",
               effort="medium", spend=None, run_dir=None, run=1, allow_unmasked=False, pack=CAR) -> dict:
     """Findings {"findings": [...]} for one arm; saved to <run>/findings.<arm>.json. Refuses unmasked video."""
@@ -180,6 +201,27 @@ def judge_car(client, video_path, *, arm, panels=None, claims=None, frames_per_p
     if arm == "whole_video":
         findings = _ask(client, spend, model, effort, arm, video_path, vhash, dict(run=run, prompt=pack.instructions),
                         lambda: _uploaded(client, video_path, pack.instructions), pack)
+    elif arm == "contact_crops":
+        try:  # missing, unreadable or empty contact.json -> fail closed, no API call
+            c = json.loads((out_dir / "contact.json").read_text())
+            crows = {r[0]: r for r in c["rows"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            crows = {}
+        if crows:
+            fr = _spread(sorted(crows), frames_per_panel)
+            findings = _zones_request(client, spend, model, effort, arm, video_path, vhash, fr, [f"frame {f} t={f / c['fps']:.2f}s" for f in fr],
+                                      c["fps"], c.get("frame_size"), [crows[f] for f in fr], run, pack)
+        else:
+            findings = [{"panel": a, "condition": "unverifiable", "confidence": 0, "t_s": None, "evidence": "no glove-skin contact window found"}
+                        for a in pack.areas]
+    elif arm == "shuffled_frames":
+        rows, fps, size, _ = _load(panels, claims, out_dir)
+        total = _sam_frames(video_path, fps) or max((r[0] for rs in rows.values() for r in rs), default=0) + 1
+        fr = _spread(list(range(total)), frames_per_panel)
+        seed = int(vhash[:8], 16)  # fixed per video: same order every run
+        random.Random(seed).shuffle(fr)
+        findings = _zones_request(client, spend, model, effort, arm, video_path, vhash, fr, [f"image {k}" for k in range(1, len(fr) + 1)],
+                                  fps, size, [None] * len(fr), run, pack, seed)
     else:
         rows, fps, size, claims = _load(panels, claims, out_dir)
         total = None
