@@ -15,7 +15,7 @@ PACK_DIR = Path(__file__).resolve().parent.parent / "packs"
 NAMINGS = ("pass_aware", "ordinal", "single")
 REQUIRED = ("name", "title", "measured", "subject_noun", "areas", "sam_concepts", "privacy_concepts", "conditions",
             "damage_words", "ok_words", "judge_instructions", "disclaimer")
-OPTIONAL = ("voice_keywords", "subject_concept", "speaker_noun", "reinit_concepts")
+OPTIONAL = ("voice_keywords", "subject_concept", "speaker_noun", "reinit_concepts", "track_concepts")
 
 
 class PackError(ValueError):
@@ -47,6 +47,7 @@ class Pack:
     subject_concept: str | None = None  # privacy concept naming the subject itself (car): its largest box stays visible
     speaker_noun: str = "seller"
     reinit_concepts: list[str] = field(default_factory=list)  # non-empty: box-prompt re-init across passes; len = cost allowance
+    track_concepts: list[str] = field(default_factory=list)  # SAM-only concepts that produce no area (doffing: glove, hand)
 
     @property
     def demo(self) -> bool:
@@ -132,10 +133,13 @@ def _parse(path, d) -> Pack:
     if [c for c in reinit if c not in concepts]:
         _fail(path, f"reinit_concepts must be sam_concepts keys, got {reinit}")
     keywords = _str_list(path, d, "voice_keywords") if "voice_keywords" in d else list(areas)
+    track = _str_list(path, d, "track_concepts", nonempty=False) if "track_concepts" in d else []
+    if [c for c in track if c in concepts or c in privacy]:
+        _fail(path, f"track_concepts must not repeat sam_concepts or privacy_concepts: {track}")
     return Pack(name=d["name"], title=d["title"], measured=d["measured"], subject_noun=d["subject_noun"], areas=areas,
                 sam_concepts=concepts, privacy_concepts=privacy, conditions=conditions, damage_words=damage, ok_words=ok,
                 judge_instructions=d["judge_instructions"], disclaimer=d["disclaimer"], voice_keywords=keywords,
-                subject_concept=subject, speaker_noun=d.get("speaker_noun", "seller"), reinit_concepts=reinit)
+                subject_concept=subject, speaker_noun=d.get("speaker_noun", "seller"), reinit_concepts=reinit, track_concepts=track)
 
 
 def list_packs() -> list[str]:

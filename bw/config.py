@@ -10,7 +10,9 @@ PROTOCOL_PATH = REPO / "docs" / "walkaround-witness-protocol-v1.md"
 SEAL_PATH = REPO / "docs" / "protocol.sha256"
 PHYS_PROTOCOL_PATH = REPO / "docs" / "phys-protocol-v1.md"
 PHYS_SEAL_PATH = REPO / "docs" / "phys-protocol.sha256"
-PROTOCOLS = ("car", "phys")
+GLOW_PROTOCOL_PATH = REPO / "docs" / "glow-protocol-v1.md"
+GLOW_SEAL_PATH = REPO / "docs" / "glow-protocol.sha256"
+PROTOCOLS = ("car", "phys", "glow")
 
 
 def active_protocol(name: str | None = None) -> tuple[Path, Path]:
@@ -20,6 +22,8 @@ def active_protocol(name: str | None = None) -> tuple[Path, Path]:
         return PROTOCOL_PATH, SEAL_PATH
     if name == "phys":
         return PHYS_PROTOCOL_PATH, PHYS_SEAL_PATH
+    if name == "glow":
+        return GLOW_PROTOCOL_PATH, GLOW_SEAL_PATH
     raise SystemExit(f"unknown BW_PROTOCOL {name!r}: allowed values are {', '.join(PROTOCOLS)}")
 
 
