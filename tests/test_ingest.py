@@ -30,7 +30,10 @@ def make_clip(path, secs=11, *, audio=True, rotation=None, tags=(), fps=30):
     if rotation is None:
         src.rename(path)
     else:
-        ffmpeg("-display_rotation", str(rotation), "-i", str(src), "-c", "copy", str(path))
+        try:
+            ffmpeg("-display_rotation", str(rotation), "-i", str(src), "-c", "copy", str(path))
+        except subprocess.CalledProcessError:
+            ffmpeg("-i", str(src), "-c", "copy", "-metadata:s:v:0", f"rotate={rotation}", str(path))
     return path
 
 
